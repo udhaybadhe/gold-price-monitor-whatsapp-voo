@@ -1,0 +1,50 @@
+name: Gold Price Monitor
+on:
+  schedule:
+    - cron: '0,20,40 13-21 * * 1-5'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: gold-price-monitor
+  cancel-in-progress: false
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check Toronto market hours
+        id: market
+        run: |
+          TIME=$(TZ=America/Toronto date +%H%M)
+          DAY=$(TZ=America/Toronto date +%u)
+          if [[ "$DAY" -le 5 && "$TIME" > "0929" && "$TIME" < "1601" ]]; then
+            echo 'open=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'open=false' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.market.outputs.open == 'true'
+      - uses: actions/setup-python@v5
+        if: steps.market.outputs.open == 'true'
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        if: steps.market.outputs.open == 'true'
+        run: pip install -r requirements.txt
+      - name: Monitor prices
+        if: steps.market.outputs.open == 'true'
+        env:
+          WHATSAPP_API_KEY: ${{ secrets.WHATSAPP_API_KEY }}
+          WHATSAPP_PHONE: ${{ secrets.WHATSAPP_PHONE }}
+        run: python monitor.py
+      - name: Save state
+        if: always() && steps.market.outputs.open == 'true'
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add state.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Update gold crossover state'
+            git push
+          fi
