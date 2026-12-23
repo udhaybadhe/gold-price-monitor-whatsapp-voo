@@ -207,6 +207,53 @@ def voo(state, now):
     state["voo_last_sent"] = today
     save_state(state)
 
+def voo_close(state, now):
+
+    today = now.date().isoformat()
+
+    # Run only after 4:30 PM Toronto time
+    if (now.hour, now.minute) < (16, 30):
+        return
+
+    if state.get("voo_close_date") == today:
+        print("VOO closing notification already sent")
+        return
+
+    data = yf.Ticker("VOO").history(
+        period="5d",
+        interval="1d",
+        auto_adjust=False
+    )
+
+    data = data.dropna(subset=["Close"])
+
+    if len(data) < 2:
+        print("VOO closing data unavailable")
+        return
+
+    if data.index[-1].date() != now.date():
+        print("No VOO trading session today")
+        return
+
+    close = float(data["Close"].iloc[-1])
+    previous = float(data["Close"].iloc[-2])
+
+    change = ((close - previous) / previous) * 100
+
+    emoji = "🟢" if change >= 0 else "🔴"
+
+    message = (
+        f"🔔 VOO Market Closing Update\n\n"
+        f"Date: {today}\n"
+        f"Closing Price: ${close:.2f} USD\n"
+        f"Previous Close: ${previous:.2f} USD\n"
+        f"Daily Change: {change:+.2f}% {emoji}"
+    )
+
+    send_telegram(message)
+
+    state["voo_close_date"] = today
+
 
 # Main execution
 def main():
@@ -227,7 +274,7 @@ def main():
     errors = []
 
     # Execute both monitors independently
-    for monitor in (gold, voo):
+    for monitor in (gold, voo, voo_close):
         try:
             monitor(state, now)
 

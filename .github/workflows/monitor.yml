@@ -1,7 +1,7 @@
 name: Gold Price Monitor
 on:
   schedule:
-    - cron: '0,30 13-21 * * 1-5'
+    - cron: '0,30,40 13-21 * * 1-5'
   workflow_dispatch:
 permissions:
   contents: write
@@ -18,7 +18,7 @@ jobs:
         run: |
           TIME=$(TZ=America/Toronto date +%H%M)
           DAY=$(TZ=America/Toronto date +%u)
-          if [[ "$DAY" -le 5 && "$TIME" > "0929" && "$TIME" < "1601" ]]; then
+          if [[ "$DAY" -le 5 && "$TIME" > "0929" && "$TIME" < "1701" ]]; then
             echo 'open=true' >> "$GITHUB_OUTPUT"
           else
             echo 'open=false' >> "$GITHUB_OUTPUT"
