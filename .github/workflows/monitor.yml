@@ -1,7 +1,7 @@
 name: Gold Price Monitor
 on:
   schedule:
-    - cron: '0,20,40 13-21 * * 1-5'
+    - cron: '0,30 13-21 * * 1-5'
   workflow_dispatch:
 permissions:
   contents: write
@@ -35,8 +35,8 @@ jobs:
       - name: Monitor prices
         if: steps.market.outputs.open == 'true'
         env:
-          WHATSAPP_API_KEY: ${{ secrets.WHATSAPP_API_KEY }}
-          WHATSAPP_PHONE: ${{ secrets.WHATSAPP_PHONE }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python monitor.py
       - name: Save state
         if: always() && steps.market.outputs.open == 'true'

@@ -1,70 +1,259 @@
-import os, json
+import os
+import json
+import requests
+import yfinance as yf
+
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from decimal import Decimal
 from pathlib import Path
-import requests
-import yfinance as yf
 
-STATE = Path('state.json')
-now = datetime.now(ZoneInfo('America/Toronto'))
-if now.weekday() >= 5 or not ((9,30) <= (now.hour,now.minute) <= (16,0)):
-    print('Market closed'); raise SystemExit(0)
 
-def quote(symbol):
-    data = yf.Ticker(symbol).history(period='1d', interval='1m', auto_adjust=False).dropna(subset=['Close'])
-    if data.empty: raise ValueError(f'No quote: {symbol}')
-    stamp = data.index[-1]
-    if now-stamp > timedelta(minutes=30): raise ValueError(f'Stale quote: {symbol}')
-    return Decimal(str(data.Close.iloc[-1])).quantize(Decimal('0.01')), stamp
+# Configuration
+TELEGRAM_BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
+TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
-def send_whatsapp(message):
+TIMEZONE = ZoneInfo("America/Toronto")
+STATE_FILE = Path(__file__).with_name("state.json")
+
+GOLD_SYMBOL_1 = "MNT.TO"
+GOLD_SYMBOL_2 = "ZGLD.TO"
+VOO_SYMBOL = "VOO"
+
+
+# Telegram notification
+def send_telegram(message):
+    url = (
+        f"https://api.telegram.org/"
+        f"bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    )
+
     try:
-        response = requests.get('https://api.callmebot.com/whatsapp.php', params={'phone': os.environ['WHATSAPP_PHONE'], 'apikey': os.environ['WHATSAPP_API_KEY'], 'text': message}, timeout=30)
-        if not response.ok or 'message queued' not in response.text.lower():
-            raise RuntimeError('WhatsApp gateway did not confirm queueing')
+        response = requests.post(
+            url,
+            json={
+                "chat_id": TELEGRAM_CHAT_ID,
+                "text": message
+            },
+            timeout=20
+        )
     except requests.RequestException:
-        raise RuntimeError('WhatsApp gateway request failed') from None
+        raise RuntimeError(
+            "Telegram connection failed"
+        ) from None
 
-state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    if not response.ok:
+        raise RuntimeError(
+            f"Telegram HTTP {response.status_code}: "
+            f"{response.text}"
+        )
 
-def save():
-    STATE.write_text(json.dumps(state, indent=2)+'\n')
+    if not response.json().get("ok"):
+        raise RuntimeError("Telegram delivery failed")
 
-def gold():
-    mnt, mt = quote('MNT.TO')
-    zgld, zt = quote('ZGLD.TO')
-    if abs(mt-zt) > timedelta(minutes=5):
-        raise ValueError('Quote timestamps differ by over 5 minutes')
-    diff = mnt-zgld
-    above = diff >= Decimal('0.01')
-    print(f'MNT={mnt} ZGLD={zgld} Difference={diff}')
-    if above and not state.get('mnt_above', False):
-        send_whatsapp(f'🚨 MNT above ZGLD\nMNT: ${mnt} CAD\nZGLD: ${zgld} CAD\nDifference: +${diff}\nChecked: {now:%Y-%m-%d %H:%M} ET')
-    state['mnt_above'] = above
-    save()
+    print("Telegram notification sent successfully")
 
-def voo():
-    today = now.date().isoformat()
-    if (now.hour, now.minute) < (10, 0) or state.get('vfs_last_sent') == today:
-        return
-    price, stamp = quote('VOO')
-    daily = yf.Ticker('VOO').history(period='10d', auto_adjust=False).dropna(subset=['Close'])
-    prior = daily[daily.index.date < now.date()]
-    if prior.empty:
-        raise ValueError('No previous VOO close')
-    previous = Decimal(str(prior.Close.iloc[-1]))
-    change = (price / previous - 1) * 100
-    send_whatsapp(f'📈 VOO morning update (VinFast)\nPrice: ${price} USD\nChange vs previous close: {change:+.2f}%\nQuote: {stamp.tz_convert("America/Toronto"):%Y-%m-%d %H:%M} ET')
-    state['vfs_last_sent'] = today
-    save()
 
-errors = []
-for monitor in (gold, voo):
+# Load saved state
+def load_state():
+    if STATE_FILE.exists():
+        with open(STATE_FILE, "r") as file:
+            return json.load(file)
+
+    return {
+        "mnt_above": False,
+        "voo_last_sent": ""
+    }
+
+
+# Save state
+def save_state(state):
+    with open(STATE_FILE, "w") as file:
+        json.dump(state, file, indent=4)
+
+
+# Market hours
+def market_open(now):
+    return (
+            now.weekday() < 5
+            and (9, 30) <= (now.hour, now.minute)
+            < (16, 0)
+    )
+
+
+# Fetch latest price
+def get_price(symbol):
+    ticker = yf.Ticker(symbol)
+
+    data = ticker.history(
+        period="1d",
+        interval="1m",
+        auto_adjust=False
+    ).dropna(subset=["Close"])
+
+    if data.empty:
+        raise ValueError(f"No price data for {symbol}")
+
+    timestamp = data.index[-1]
+    now = datetime.now(TIMEZONE)
+
+    if now - timestamp > timedelta(minutes=30):
+        raise ValueError(
+            f"Stale price for {symbol}: {timestamp}"
+        )
+
+    price = Decimal(str(data["Close"].iloc[-1]))
+    price = price.quantize(Decimal("0.01"))
+
+    print(f"{symbol}: ${price} at {timestamp}")
+
+    return price, timestamp
+
+
+# Gold crossover monitor
+def gold(state, now):
     try:
-        monitor()
-    except Exception as exc:
-        print(f'{monitor.__name__} failed: {type(exc).__name__}')
-        errors.append(monitor.__name__)
-if errors:
-    raise SystemExit(1)
+        mnt, mnt_time = get_price(GOLD_SYMBOL_1)
+        zgld, zgld_time = get_price(GOLD_SYMBOL_2)
+    except ValueError as exc:
+        print(f"Gold monitor skipped: {exc}")
+        return
+
+    if abs(mnt_time - zgld_time) > timedelta(minutes=5):
+        print("Gold quotes not synchronized. Skipping.")
+    return
+
+    difference = mnt - zgld
+    is_above = difference >= Decimal("0.01")
+
+    print(f"MNT: ${mnt}")
+    print(f"ZGLD: ${zgld}")
+    print(f"Difference: ${difference}")
+
+    previous = state.get("mnt_above", False)
+
+    if is_above and not previous:
+        message = (
+            "🚨 GOLD PRICE ALERT\n\n"
+            "MNT overtakes ZGLD!\n\n"
+            f"MNT: ${mnt:.2f} CAD\n"
+            f"ZGLD: ${zgld:.2f} CAD\n"
+            f"Difference: +${difference:.2f}\n\n"
+            f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
+        )
+
+        send_telegram(message)
+
+    elif is_above:
+        print("MNT remains above ZGLD. No duplicate alert.")
+
+    else:
+        print("MNT is below or equal to ZGLD.")
+
+    state["mnt_above"] = is_above
+    save_state(state)
+
+
+# Daily VOO monitor
+def voo(state, now):
+    today = now.strftime("%Y-%m-%d")
+
+    # Send once per trading day after 10 AM
+    if now.hour < 10:
+        print("VOO update not due yet.")
+        return
+
+    if state.get("voo_last_sent") == today:
+        print("VOO notification already sent today.")
+        return
+
+    price, timestamp = get_price(VOO_SYMBOL)
+
+    history = yf.Ticker(VOO_SYMBOL).history(
+        period="10d",
+        interval="1d",
+        auto_adjust=False
+    ).dropna(subset=["Close"])
+
+    # Exclude today's incomplete daily candle
+    previous_days = history[
+        history.index.date < now.date()
+        ]
+
+    if previous_days.empty:
+        raise ValueError("VOO previous close unavailable")
+
+    previous_close = Decimal(
+        str(previous_days["Close"].iloc[-1])
+    )
+
+    change = price - previous_close
+    percentage = change / previous_close * 100
+
+    trend = "📈" if change >= 0 else "📉"
+
+    message = (
+        f"{trend} VOO DAILY UPDATE\n\n"
+        "Vanguard S&P 500 ETF\n\n"
+        f"Current price: ${price:.2f} USD\n"
+        f"Previous close: ${previous_close:.2f} USD\n"
+        f"Change: {change:+.2f} USD\n"
+        f"Change %: {percentage:+.2f}%\n\n"
+        f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
+    )
+
+    send_telegram(message)
+
+    state["voo_last_sent"] = today
+    save_state(state)
+
+
+# Main execution
+def main():
+    now = datetime.now(TIMEZONE)
+
+    # Optional manual Telegram test
+    if os.getenv("TEST_MODE", "false").lower() == "true":
+        send_telegram(
+            "✅ Gold and VOO Price Monitor is working!"
+        )
+        return
+
+    if not market_open(now):
+        print("Market closed. Skipping monitoring.")
+        return
+
+    state = load_state()
+    errors = []
+
+    # Execute both monitors independently
+    for monitor in (gold, voo):
+        try:
+            monitor(state, now)
+
+        except Exception as exc:
+            print(
+                f"{monitor.__name__} failed: "
+                f"{type(exc).__name__}"
+            )
+
+            if isinstance(exc, requests.HTTPError):
+                if exc.response is not None:
+                    print(
+                        f"HTTP status: "
+                        f"{exc.response.status_code}"
+                    )
+            elif isinstance(exc, (ValueError, RuntimeError)):
+                print(str(exc))
+
+            errors.append(monitor.__name__)
+
+    if errors:
+        print(f"Failed monitors: {errors}")
+        raise SystemExit(1)
+
+    print("All monitoring completed successfully.")
+
+
+if __name__ == "__main__":
+    main()
