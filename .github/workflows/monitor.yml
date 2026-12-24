@@ -1,8 +1,5 @@
 name: Gold Price Monitor
 on:
-  schedule:
-    - cron: '*/5 * * * *'
-#cron: '0,30,40 13-21 * * 1-5'
   workflow_dispatch:
 permissions:
   contents: write
