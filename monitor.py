@@ -505,8 +505,6 @@ def main():
 
     session = market_session(now)
 
-        session = market_session(now)
-
     if session.empty:
 
         state = load_state()
