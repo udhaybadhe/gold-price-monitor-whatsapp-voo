@@ -26,8 +26,8 @@ VFV_SYMBOL = "VFV.TO"
 
 REPORT_TIMES = ((10, 0), (12, 30))
 
-MAX_PRICE_AGE = 120
-MAX_TIME_DIFFERENCE = 120
+MAX_PRICE_AGE = 90
+MAX_TIME_DIFFERENCE = 90
 
 
 # =====================================
@@ -79,6 +79,7 @@ def load_state():
 
     return {
         "mnt_above": False,
+        "gold_alert_last_sent": "",
         "vfv_report_last_sent": "",
         "vfv_last_announced_peak": 0
     }
@@ -224,11 +225,9 @@ def gold(state, now, session):
         zgld, zgld_time = get_price(GOLD_SYMBOL_2)
 
     except ValueError as exc:
-
         print(f"Gold monitor skipped: {exc}")
         return "Skipped - stale or unavailable quotes"
 
-    # Prevent misleading crossover alerts
     if abs(mnt_time - zgld_time) > timedelta(
         minutes=MAX_TIME_DIFFERENCE
     ):
@@ -239,17 +238,19 @@ def gold(state, now, session):
 
     is_above = difference >= Decimal("0.01")
 
-    previous = state.get("mnt_above", False)
+    today = now.date().isoformat()
+
+    last_sent = state.get("gold_alert_last_sent", "")
 
     print(f"MNT: ${mnt:.2f}")
     print(f"ZGLD: ${zgld:.2f}")
     print(f"Difference: ${difference:+.2f}")
 
-    if is_above and not previous:
+    if is_above and last_sent != today:
 
         message = (
             "🚨🚨🚨 ALERT! ALERT! ALERT!\n\n"
-            "MNT HAS OVERTAKEN ZGLD!\n\n"
+            "MNT IS ABOVE ZGLD!\n\n"
             f"MNT: ${mnt:.2f} CAD\n"
             f"ZGLD: ${zgld:.2f} CAD\n"
             f"Difference: +${difference:.2f} CAD\n\n"
@@ -258,10 +259,12 @@ def gold(state, now, session):
 
         send_telegram(message)
 
+        state["gold_alert_last_sent"] = today
+
     elif is_above:
 
         print("MNT remains above ZGLD.")
-        print("No duplicate alert.")
+        print("Daily alert already sent.")
 
     else:
 
