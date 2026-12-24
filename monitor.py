@@ -493,7 +493,8 @@ def main():
     if os.getenv("TEST_MODE", "false").lower() == "true":
 
         send_telegram(
-            "✅ Gold and VFV Monitor is working!"
+            "🥇 Gold & 📊 VFV Monitor\n\n"
+            "✅ Running successfully!"
         )
 
         return
