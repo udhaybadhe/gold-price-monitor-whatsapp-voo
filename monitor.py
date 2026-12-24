@@ -10,7 +10,10 @@ from decimal import Decimal
 from pathlib import Path
 
 
-# Configuration
+# =====================================
+# CONFIGURATION
+# =====================================
+
 TELEGRAM_BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
@@ -19,11 +22,20 @@ STATE_FILE = Path(__file__).with_name("state.json")
 
 GOLD_SYMBOL_1 = "MNT.TO"
 GOLD_SYMBOL_2 = "ZGLD.TO"
-VOO_SYMBOL = "VOO"
+VFV_SYMBOL = "VFV.TO"
+
+REPORT_TIMES = ((10, 0), (12, 30))
+
+MAX_PRICE_AGE = 30
+MAX_TIME_DIFFERENCE = 5
 
 
-# Telegram notification
+# =====================================
+# TELEGRAM
+# =====================================
+
 def send_telegram(message):
+
     url = (
         f"https://api.telegram.org/"
         f"bot{TELEGRAM_BOT_TOKEN}/sendMessage"
@@ -38,6 +50,7 @@ def send_telegram(message):
             },
             timeout=20
         )
+
     except requests.RequestException:
         raise RuntimeError(
             "Telegram connection failed"
@@ -45,8 +58,7 @@ def send_telegram(message):
 
     if not response.ok:
         raise RuntimeError(
-            f"Telegram HTTP {response.status_code}: "
-            f"{response.text}"
+            f"Telegram HTTP {response.status_code}"
         )
 
     if not response.json().get("ok"):
@@ -55,45 +67,65 @@ def send_telegram(message):
     print("Telegram notification sent successfully")
 
 
-# Load saved state
+# =====================================
+# STATE MANAGEMENT
+# =====================================
+
 def load_state():
+
     if STATE_FILE.exists():
         with open(STATE_FILE, "r") as file:
             return json.load(file)
 
     return {
         "mnt_above": False,
-        "voo_last_sent": ""
+        "vfv_report_last_sent": "",
+        "vfv_last_announced_peak": 0
     }
 
 
-# Save state
 def save_state(state):
-    with open(STATE_FILE, "w") as file:
+
+    temporary = STATE_FILE.with_suffix(".tmp")
+
+    with open(temporary, "w") as file:
         json.dump(state, file, indent=4)
 
+    temporary.replace(STATE_FILE)
 
-# Market hours
-def market_open(now):
-    return (
-            now.weekday() < 5
-            and (9, 30) <= (now.hour, now.minute)
-            <= (17, 0)
+
+# =====================================
+# MARKET HOURS AND HOLIDAYS
+# =====================================
+
+def market_session(now):
+
+    today = now.date().isoformat()
+
+    calendar = mcal.get_calendar("TSX")
+
+    return calendar.schedule(
+        start_date=today,
+        end_date=today
     )
 
 
-# Holiday check ("TSX" or "NYSE")
-def trading_day(exchange, now):
-    day = now.date().isoformat()
-    calendar = mcal.get_calendar(exchange)
-    return not calendar.schedule(start_date=day, end_date=day).empty
+def market_open(now):
+
+    return (
+        now.weekday() < 5
+        and (9, 30) <= (now.hour, now.minute)
+        <= (17, 0)
+    )
 
 
-# Fetch latest price
+# =====================================
+# GET LIVE PRICE
+# =====================================
+
 def get_price(symbol):
-    ticker = yf.Ticker(symbol)
 
-    data = ticker.history(
+    data = yf.Ticker(symbol).history(
         period="1d",
         interval="1m",
         auto_adjust=False
@@ -102,228 +134,421 @@ def get_price(symbol):
     if data.empty:
         raise ValueError(f"No price data for {symbol}")
 
-    timestamp = data.index[-1]
+    timestamp = data.index[-1].tz_convert(
+        "America/Toronto"
+    )
+
     now = datetime.now(TIMEZONE)
 
-    if now - timestamp > timedelta(minutes=30):
-        raise ValueError(
-            f"Stale price for {symbol}: {timestamp}"
-        )
-
-    price = Decimal(str(data["Close"].iloc[-1]))
-    price = price.quantize(Decimal("0.01"))
+    price = Decimal(
+        str(data["Close"].iloc[-1])
+    ).quantize(Decimal("0.01"))
 
     print(f"{symbol}: ${price} at {timestamp}")
+
+    if timestamp.date() != now.date():
+        raise ValueError(
+            f"No current trading day data for {symbol}"
+        )
+
+    if now - timestamp > timedelta(minutes=MAX_PRICE_AGE):
+        raise ValueError(
+            f"Stale price for {symbol}"
+        )
+
+    if timestamp > now + timedelta(minutes=1):
+        raise ValueError(
+            f"Invalid quote timestamp for {symbol}"
+        )
+
+    if not price.is_finite() or price <= 0:
+        raise ValueError(f"Invalid price for {symbol}")
 
     return price, timestamp
 
 
-# Gold crossover monitor
-def gold(state, now):
+# =====================================
+# GET PRICE FOR DAILY REPORT
+# Supports early market closures
+# =====================================
+
+def report_price(symbol, now, session):
+
+    market_close = session.iloc[0]["market_close"]
+
+    if now >= market_close:
+
+        data = yf.Ticker(symbol).history(
+            period="5d",
+            interval="1d",
+            auto_adjust=False
+        ).dropna(subset=["Close"])
+
+        if data.empty:
+            raise ValueError("Closing data unavailable")
+
+        if data.index[-1].date() != now.date():
+            raise ValueError("Today's close unavailable")
+
+        price = Decimal(
+            str(data["Close"].iloc[-1])
+        ).quantize(Decimal("0.01"))
+
+        if not price.is_finite() or price <= 0:
+            raise ValueError("Invalid closing price")
+
+        return price, "Session close"
+
+    price, timestamp = get_price(symbol)
+
+    return price, timestamp.strftime("%I:%M %p ET")
+
+
+# =====================================
+# GOLD CROSSOVER MONITOR
+# =====================================
+
+def gold(state, now, session):
+
+    print("\nChecking MNT vs ZGLD...")
+
+    market_open_time = session.iloc[0]["market_open"]
+    market_close_time = session.iloc[0]["market_close"]
+
+    if not market_open_time <= now < market_close_time:
+        print("TSX session closed")
+        return "Market closed"
+
     try:
         mnt, mnt_time = get_price(GOLD_SYMBOL_1)
         zgld, zgld_time = get_price(GOLD_SYMBOL_2)
-    except ValueError as exc:
-        print(f"Gold monitor skipped: {exc}")
-        return
 
-    if abs(mnt_time - zgld_time) > timedelta(minutes=5):
-        print("Gold quotes not synchronized. Skipping.")
-        return
+    except ValueError as exc:
+
+        print(f"Gold monitor skipped: {exc}")
+        return "Skipped - stale or unavailable quotes"
+
+    # Prevent misleading crossover alerts
+    if abs(mnt_time - zgld_time) > timedelta(
+        minutes=MAX_TIME_DIFFERENCE
+    ):
+        print("Gold quotes not synchronized.")
+        return "Skipped - unsynchronized quotes"
 
     difference = mnt - zgld
-    is_above = difference >= Decimal("0.01")
 
-    print(f"MNT: ${mnt}")
-    print(f"ZGLD: ${zgld}")
-    print(f"Difference: ${difference}")
+    is_above = difference >= Decimal("0.01")
 
     previous = state.get("mnt_above", False)
 
+    print(f"MNT: ${mnt:.2f}")
+    print(f"ZGLD: ${zgld:.2f}")
+    print(f"Difference: ${difference:+.2f}")
+
     if is_above and not previous:
+
         message = (
-            "🚨 GOLD PRICE ALERT\n\n"
-            "MNT overtakes ZGLD!\n\n"
+            "🚨🚨🚨 ALERT! ALERT! ALERT!\n\n"
+            "MNT HAS OVERTAKEN ZGLD!\n\n"
             f"MNT: ${mnt:.2f} CAD\n"
             f"ZGLD: ${zgld:.2f} CAD\n"
-            f"Difference: +${difference:.2f}\n\n"
+            f"Difference: +${difference:.2f} CAD\n\n"
             f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
         )
 
         send_telegram(message)
 
     elif is_above:
-        print("MNT remains above ZGLD. No duplicate alert.")
+
+        print("MNT remains above ZGLD.")
+        print("No duplicate alert.")
 
     else:
-        print("MNT is below or equal to ZGLD.")
+
+        print("MNT below or equal to ZGLD.")
 
     state["mnt_above"] = is_above
+
     save_state(state)
 
+    return "Operational"
 
-# VOO closing update
-def voo_close(state, now):
+
+# =====================================
+# VFV HEALTH METER
+# =====================================
+
+def health_meter(drawdown):
+
+    if drawdown >= 15:
+        return "🔴🔴🔴🔴", "MAJOR DECLINE"
+
+    elif drawdown >= 10:
+        return "🔴🔴🟢🟢", "SIGNIFICANT DECLINE"
+
+    elif drawdown >= 5:
+        return "🔴🟢🟢🟢", "MILD DECLINE"
+
+    return "🟢🟢🟢🟢", "NORMAL"
+
+
+# =====================================
+# VFV DRAWDOWN AND ALL-TIME HIGH
+# =====================================
+
+def vfv_health(state, now, session):
+
+    history = yf.Ticker(VFV_SYMBOL).history(
+        period="max",
+        interval="1d",
+        auto_adjust=False
+    ).dropna(subset=["High", "Close"])
+
+    if history.empty:
+        raise ValueError("VFV historical data unavailable")
+
+    previous_days = history[
+        history.index.date < now.date()
+    ]
+
+    if previous_days.empty:
+        raise ValueError("VFV previous peak unavailable")
+
+    previous_peak = float(
+        previous_days["High"].max()
+    )
+
+    price, quote_label = report_price(
+        VFV_SYMBOL, now, session
+    )
+
+    current = float(price)
+
+    peak = max(
+        float(history["High"].max()),
+        current
+    )
+
+    if peak <= 0 or previous_peak <= 0:
+        raise ValueError("Invalid VFV peak")
+
+    drawdown = max(
+        0.0,
+        (peak - current) / peak * 100
+    )
+
+    meter, status = health_meter(drawdown)
+
+    last_announced_peak = float(
+        state.get("vfv_last_announced_peak", 0)
+    )
+
+    new_peak = (
+        round(peak, 2) > round(previous_peak, 2)
+        and round(peak, 2) > round(last_announced_peak, 2)
+    )
+
+    lines = [
+        "📊 VFV HEALTH CHECK",
+        ""
+    ]
+
+    if new_peak:
+        lines.extend([
+            "🎉🎉 CONGRATULATIONS!",
+            "VFV reached a new all-time high!",
+            ""
+        ])
+
+    lines.extend([
+        f"Down from peak: {drawdown:.2f}%",
+        "",
+        meter,
+        f"Status: {status}",
+        f"Data: {quote_label}"
+    ])
+
+    return (
+        "\n".join(lines),
+        peak if new_peak else None
+    )
+
+
+# =====================================
+# AFTERNOON GOLD PRICE SUMMARY
+# =====================================
+
+def gold_price_summary(now, session):
+
+    lines = [
+        "",
+        "🪙 GOLD ETF PRICES"
+    ]
+
+    for symbol in (GOLD_SYMBOL_1, GOLD_SYMBOL_2):
+
+        try:
+
+            price, quote_label = report_price(
+                symbol, now, session
+            )
+
+            lines.append(
+                f"{symbol}: ${price:.2f} CAD"
+                f" ({quote_label})"
+            )
+
+        except Exception:
+
+            lines.append(
+                f"{symbol}: Price unavailable"
+            )
+
+    return "\n".join(lines)
+
+
+# =====================================
+# DAILY TELEGRAM REPORT
+# 10 AM AND 12:30 PM
+# =====================================
+
+def report(state, now, session, gold_status):
 
     today = now.date().isoformat()
 
-    # Run only after 4:30 PM Toronto time
-    if (now.hour, now.minute) < (16, 30):
+    due = [
+        (hour, minute)
+        for hour, minute in REPORT_TIMES
+        if (now.hour, now.minute) >= (hour, minute)
+    ]
+
+    if not due:
+        print("Report not due yet.")
         return
 
-    if state.get("voo_close_date") == today:
-        print("VOO closing notification already sent")
+    hour, minute = due[-1]
+
+    slot = f"{today} {hour:02}:{minute:02}"
+
+    if state.get("vfv_report_last_sent", "") >= slot:
+
+        print("Report already sent.")
         return
 
-    data = yf.Ticker("VOO").history(
-        period="5d",
-        interval="1d",
-        auto_adjust=False
-    )
+    new_peak = None
 
-    data = data.dropna(subset=["Close"])
+    try:
 
-    if len(data) < 2:
-        print("VOO closing data unavailable")
-        return
+        message, new_peak = vfv_health(
+            state, now, session
+        )
 
-    if data.index[-1].date() != now.date():
-        print("No VOO trading session today")
-        return
+    except Exception as exc:
 
-    close = float(data["Close"].iloc[-1])
-    previous = float(data["Close"].iloc[-2])
+        print(f"VFV health check failed: {type(exc).__name__}")
 
-    change = ((close - previous) / previous) * 100
+        message = (
+            "⚠️ VFV HEALTH CHECK\n\n"
+            "VFV data unavailable.\n"
+            "Drawdown could not be verified."
+        )
 
-    emoji = "🟢" if change >= 0 else "🔴"
+    # Gold prices only at 12:30 PM
+    if hour == 12:
 
-    message = (
-        f"🔔 VOO Market Closing Update\n\n"
-        f"Date: {today}\n"
-        f"Closing Price: ${close:.2f} USD\n"
-        f"Previous Close: ${previous:.2f} USD\n"
-        f"Daily Change: {change:+.2f}% {emoji}"
+        message += "\n" + gold_price_summary(
+            now, session
+        )
+
+    message += (
+        f"\n\nGold monitor: {gold_status}"
+        f"\nChecked: {now:%Y-%m-%d %I:%M %p} ET"
     )
 
     send_telegram(message)
 
-    state["voo_close_date"] = today
+    if new_peak is not None:
+
+        state["vfv_last_announced_peak"] = new_peak
+
+    state["vfv_report_last_sent"] = slot
+
     save_state(state)
 
 
-# Price message at 10:00, 12:30 and 3:00; health line at 10:00 and 3:00
-REPORT_TIMES = ((10, 0), (12, 30), (15, 0))
+# =====================================
+# MAIN EXECUTION
+# =====================================
 
-
-def price_line(symbol, exchange, currency, now):
-    try:
-        if not trading_day(exchange, now):
-            return f"{symbol}: market holiday"
-
-        price, _ = get_price(symbol)
-        return f"{symbol}: ${price:.2f} {currency}"
-    except Exception as exc:
-        print(f"{symbol} price failed: {exc}")
-        return f"{symbol}: price unavailable"
-
-
-def report(state, now, errors):
-    today = now.date().isoformat()
-    due = [(h, m) for h, m in REPORT_TIMES
-           if (now.hour, now.minute) >= (h, m)]
-
-    if not due:
-        return
-
-    hour, minute = due[-1]
-    slot = f"{today} {hour:02}:{minute:02}"
-
-    if state.get("report_last_sent", "") >= slot:
-        return
-
-    lines = [
-        "📊 PRICE UPDATE",
-        "",
-        price_line(VOO_SYMBOL, "NYSE", "USD", now),
-        price_line(GOLD_SYMBOL_2, "TSX", "CAD", now),
-        price_line(GOLD_SYMBOL_1, "TSX", "CAD", now),
-    ]
-
-    if hour in (10, 15):
-        lines.append("")
-        lines.append(
-            f"⚠️ Failed checks: {', '.join(errors)}" if errors
-            else "✅ Monitor is healthy"
-        )
-
-    lines.append(f"Checked: {now:%Y-%m-%d %I:%M %p} ET")
-
-    send_telegram("\n".join(lines))
-
-    state["report_last_sent"] = slot
-    save_state(state)
-
-
-# Main execution
 def main():
+
     now = datetime.now(TIMEZONE)
 
-    # Optional manual Telegram test
+    print(f"Monitor started: {now}")
+
+    # Manual Telegram testing
     if os.getenv("TEST_MODE", "false").lower() == "true":
+
         send_telegram(
-            "✅ Gold and VOO Price Monitor is working!"
+            "✅ Gold and VFV Monitor is working!"
         )
+
         return
 
     if not market_open(now):
-        print("Market closed. Skipping monitoring.")
+
+        print("Outside monitoring hours.")
+        return
+
+    session = market_session(now)
+
+    if session.empty:
+
+        print("TSX holiday. Monitoring skipped.")
         return
 
     state = load_state()
+
     errors = []
 
-    # Execute both monitors independently
-    for monitor, exchange in (
-        (gold, "TSX"),
-        (voo_close, "NYSE"),
-    ):
-        try:
-            if not trading_day(exchange, now):
-                print(f"{monitor.__name__} skipped: {exchange} holiday")
-                continue
-
-            monitor(state, now)
-
-        except Exception as exc:
-            print(
-                f"{monitor.__name__} failed: "
-                f"{type(exc).__name__}"
-            )
-
-            if isinstance(exc, requests.HTTPError):
-                if exc.response is not None:
-                    print(
-                        f"HTTP status: "
-                        f"{exc.response.status_code}"
-                    )
-            elif isinstance(exc, (ValueError, RuntimeError)):
-                print(str(exc))
-
-            errors.append(monitor.__name__)
-
+    # Gold crossover runs every 30 minutes
     try:
-        report(state, now, errors)
-    except RuntimeError as exc:
-        print(f"report failed: {exc}")
+
+        gold_status = gold(state, now, session)
+
+    except Exception as exc:
+
+        gold_status = "Failed - check GitHub logs"
+
+        print(f"Gold monitor failed: {type(exc).__name__}")
+
+        errors.append("gold")
+
+    # VFV reports at 10 AM and 12:30 PM
+    try:
+
+        report(
+            state,
+            now,
+            session,
+            gold_status
+        )
+
+    except Exception as exc:
+
+        print(f"Report failed: {type(exc).__name__}")
+
         errors.append("report")
 
     if errors:
+
         print(f"Failed monitors: {errors}")
+
         raise SystemExit(1)
 
-    print("All monitoring completed successfully.")
+    print("Monitoring cycle completed successfully.")
 
 
 if __name__ == "__main__":
+
     main()
