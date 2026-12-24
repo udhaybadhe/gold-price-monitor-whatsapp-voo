@@ -1,45 +1,57 @@
 name: Gold Price Monitor
+
 on:
-  schedule:
-    - cron: '7,37 13-21 * * 1-5'
   workflow_dispatch:
+
 permissions:
   contents: write
+
 concurrency:
   group: gold-price-monitor
   cancel-in-progress: false
+
 jobs:
   monitor:
     runs-on: ubuntu-latest
-    timeout-minutes: 355
+    timeout-minutes: 5
+
     steps:
-      - uses: actions/checkout@v4
+
+      - name: Checkout latest state
+        id: checkout
+        uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_name }}   # latest state.json
-      - uses: actions/setup-python@v5
+          ref: ${{ github.ref_name }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install -r requirements.txt
-      - name: Monitor every 30 minutes
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Monitor prices
+        id: monitor
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TZ: America/Toronto
+        run: python monitor.py
+
+      - name: Save monitoring state
+        if: ${{ always() && steps.checkout.outcome == 'success' && steps.monitor.outcome != 'skipped' }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          while (( SECONDS < 20700 )); do
-            NOW=$(date +%H%M)
-            if [[ $(date +%u) -gt 5 || "$NOW" > "1700" ]]; then
-              echo "Market day over"; break
-            fi
-            if [[ ! "$NOW" < "0930" ]]; then
-              python monitor.py || echo "::warning::Check failed, retrying next round"
-              git add state.json
-              if ! git diff --cached --quiet; then
-                git commit -m 'Update monitor state'
-                { git pull --rebase && git push; } || echo "::warning::State push failed"
-              fi
-            fi
-            sleep $(( 1800 - $(date +%s) % 1800 ))
-          done
+
+          git add state.json
+
+          if ! git diff --cached --quiet; then
+            git commit -m 'Update monitor state'
+            git pull --rebase
+            git push
+          else
+            echo "No state changes"
+          fi
