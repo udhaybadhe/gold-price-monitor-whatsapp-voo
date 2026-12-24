@@ -77,7 +77,7 @@ def market_open(now):
     return (
             now.weekday() < 5
             and (9, 30) <= (now.hour, now.minute)
-            < (16, 0)
+            <= (17, 0)
     )
 
 
@@ -121,7 +121,7 @@ def gold(state, now):
 
     if abs(mnt_time - zgld_time) > timedelta(minutes=5):
         print("Gold quotes not synchronized. Skipping.")
-    return
+        return
 
     difference = mnt - zgld
     is_above = difference >= Decimal("0.01")
@@ -253,6 +253,7 @@ def voo_close(state, now):
     send_telegram(message)
 
     state["voo_close_date"] = today
+    save_state(state)
 
 
 # Main execution
