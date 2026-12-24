@@ -26,8 +26,8 @@ VFV_SYMBOL = "VFV.TO"
 
 REPORT_TIMES = ((10, 0), (12, 30))
 
-MAX_PRICE_AGE = 30
-MAX_TIME_DIFFERENCE = 5
+MAX_PRICE_AGE = 120
+MAX_TIME_DIFFERENCE = 120
 
 
 # =====================================
