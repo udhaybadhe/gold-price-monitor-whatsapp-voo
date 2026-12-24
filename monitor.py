@@ -505,33 +505,38 @@ def main():
 
     session = market_session(now)
 
+        session = market_session(now)
+
     if session.empty:
 
-    state = load_state()
+        state = load_state()
+        today = now.date().isoformat()
 
-    today = now.date().isoformat()
+        if (
+            (now.hour, now.minute) >= (10, 0)
+            and state.get("holiday_alert_last_sent", "") != today
+        ):
 
-    if state.get("holiday_alert_last_sent", "") != today:
+            send_telegram(
+                "🏖️ TSX MARKET HOLIDAY\n\n"
+                "Canadian stock market is closed today.\n\n"
+                "✅ Monitor is running successfully.\n"
+                "⏸️ Gold monitoring paused.\n"
+                "⏸️ VFV health reports paused.\n\n"
+                f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
+            )
 
-        send_telegram(
-            "🏖️ TSX MARKET HOLIDAY\n\n"
-            "Canadian stock market is closed today.\n\n"
-            "✅ Monitor is running successfully.\n"
-            "⏸️ Gold monitoring paused.\n"
-            "⏸️ VFV health reports paused.\n\n"
-            f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
-        )
+            state["holiday_alert_last_sent"] = today
+            save_state(state)
 
-        state["holiday_alert_last_sent"] = today
-
-        save_state(state)
-
-    print("TSX holiday. Monitoring skipped.")
-    return
+        print("TSX holiday. Monitoring skipped.")
+        return
 
     state = load_state()
 
     errors = []
+
+ 
 
     # Gold crossover runs every 30 minutes
     try:
