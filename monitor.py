@@ -385,7 +385,7 @@ def gold_price_summary(now, session):
 
     lines = [
         "",
-        "🪙 GOLD ETF PRICES"
+        "🥇 GOLD ETF PRICES"
     ]
 
     for symbol in (GOLD_SYMBOL_1, GOLD_SYMBOL_2):
