@@ -1,5 +1,7 @@
 name: Gold Price Monitor
 on:
+  schedule:
+    - cron: '*/15 12-21 * * 1-5'   # several chances to start (UTC)
   workflow_dispatch:
 permissions:
   contents: write
@@ -9,40 +11,35 @@ concurrency:
 jobs:
   monitor:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 355
     steps:
-      - name: Check Toronto market hours
-        id: market
-        run: |
-          TIME=$(TZ=America/Toronto date +%H%M)
-          DAY=$(TZ=America/Toronto date +%u)
-          if [[ "$DAY" -le 5 && "$TIME" > "0929" && "$TIME" < "1701" ]]; then
-            echo 'open=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'open=false' >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/checkout@v4
-        if: steps.market.outputs.open == 'true'
+        with:
+          ref: ${{ github.ref_name }}   # latest state.json
       - uses: actions/setup-python@v5
-        if: steps.market.outputs.open == 'true'
         with:
           python-version: '3.12'
-      - name: Install dependencies
-        if: steps.market.outputs.open == 'true'
-        run: pip install -r requirements.txt
-      - name: Monitor prices
-        if: steps.market.outputs.open == 'true'
+      - run: pip install -r requirements.txt
+      - name: Monitor every 5 minutes
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python monitor.py
-      - name: Save state
-        if: always() && steps.market.outputs.open == 'true'
+          TZ: America/Toronto
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add state.json
-          if ! git diff --cached --quiet; then
-            git commit -m 'Update gold crossover state'
-            git push
-          fi
+          while (( SECONDS < 20700 )); do
+            NOW=$(date +%H%M)
+            if [[ $(date +%u) -gt 5 || "$NOW" > "1700" ]]; then
+              echo "Market day over"; break
+            fi
+            if [[ ! "$NOW" < "0930" ]]; then
+              python monitor.py || echo "::warning::Check failed, retrying next round"
+              git add state.json
+              if ! git diff --cached --quiet; then
+                git commit -m 'Update monitor state'
+                { git pull --rebase && git push; } || echo "::warning::State push failed"
+              fi
+            fi
+            sleep $(( 300 - $(date +%s) % 300 ))
+          done
