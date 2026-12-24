@@ -1,6 +1,6 @@
 # Gold price monitor
 
-Checks MNT.TO and ZGLD.TO every 30 minutes during Toronto weekday market hours, alerts via WhatsApp using CallMeBot when MNT is at least CAD $0.01 above ZGLD, and rearms when it falls back to or below ZGLD. First check alerts if already above.
+Checks MNT.TO and ZGLD.TO every 5 minutes, 9:30 AM to 5:00 PM Toronto time on TSX trading days. Sends a Telegram alert when MNT is at least CA$0.01 above ZGLD, and rearms when MNT falls to or below ZGLD. Also sends price updates and VOO closing messages.
 
 ## Setup
 1. Create a private GitHub repository. Extract this ZIP and upload all files including the hidden `.github/workflows/monitor.yml` directory to the default branch. Git CLI is recommended to preserve hidden files.
