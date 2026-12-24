@@ -162,59 +162,7 @@ def gold(state, now):
     save_state(state)
 
 
-# Daily VOO monitor
-def voo(state, now):
-    today = now.strftime("%Y-%m-%d")
-
-    # Send once per trading day after 10 AM
-    if now.hour < 10:
-        print("VOO update not due yet.")
-        return
-
-    if state.get("voo_last_sent") == today:
-        print("VOO notification already sent today.")
-        return
-
-    price, timestamp = get_price(VOO_SYMBOL)
-
-    history = yf.Ticker(VOO_SYMBOL).history(
-        period="10d",
-        interval="1d",
-        auto_adjust=False
-    ).dropna(subset=["Close"])
-
-    # Exclude today's incomplete daily candle
-    previous_days = history[
-        history.index.date < now.date()
-        ]
-
-    if previous_days.empty:
-        raise ValueError("VOO previous close unavailable")
-
-    previous_close = Decimal(
-        str(previous_days["Close"].iloc[-1])
-    )
-
-    change = price - previous_close
-    percentage = change / previous_close * 100
-
-    trend = "📈" if change >= 0 else "📉"
-
-    message = (
-        f"{trend} VOO DAILY UPDATE\n\n"
-        "Vanguard S&P 500 ETF\n\n"
-        f"Current price: ${price:.2f} USD\n"
-        f"Previous close: ${previous_close:.2f} USD\n"
-        f"Change: {change:+.2f} USD\n"
-        f"Change %: {percentage:+.2f}%\n\n"
-        f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
-    )
-
-    send_telegram(message)
-
-    state["voo_last_sent"] = today
-    save_state(state)
-
+# VOO closing update
 def voo_close(state, now):
 
     today = now.date().isoformat()
@@ -264,27 +212,56 @@ def voo_close(state, now):
     save_state(state)
 
 
-# Health message at 10:00, 12:30 and 3:00 Toronto time
-HEALTH_TIMES = ((10, 0), (12, 30), (15, 0))
+# Price message at 10:00, 12:30 and 3:00; health line at 10:00 and 3:00
+REPORT_TIMES = ((10, 0), (12, 30), (15, 0))
 
 
-def health(state, now, errors):
+def price_line(symbol, exchange, currency, now):
+    try:
+        if not trading_day(exchange, now):
+            return f"{symbol}: market holiday"
+
+        price, _ = get_price(symbol)
+        return f"{symbol}: ${price:.2f} {currency}"
+    except Exception as exc:
+        print(f"{symbol} price failed: {exc}")
+        return f"{symbol}: price unavailable"
+
+
+def report(state, now, errors):
     today = now.date().isoformat()
-    due = [f"{today} {h:02}:{m:02}" for h, m in HEALTH_TIMES
+    due = [(h, m) for h, m in REPORT_TIMES
            if (now.hour, now.minute) >= (h, m)]
 
-    # One message for the latest due time, never repeated
-    if not due or state.get("health_last_sent", "") >= due[-1]:
+    if not due:
         return
 
-    if errors:
-        status = f"⚠️ Monitor running, but failed: {', '.join(errors)}"
-    else:
-        status = "✅ Monitor is healthy"
+    hour, minute = due[-1]
+    slot = f"{today} {hour:02}:{minute:02}"
 
-    send_telegram(f"{status}\nChecked: {now:%Y-%m-%d %I:%M %p} ET")
+    if state.get("report_last_sent", "") >= slot:
+        return
 
-    state["health_last_sent"] = due[-1]
+    lines = [
+        "📊 PRICE UPDATE",
+        "",
+        price_line(VOO_SYMBOL, "NYSE", "USD", now),
+        price_line(GOLD_SYMBOL_2, "TSX", "CAD", now),
+        price_line(GOLD_SYMBOL_1, "TSX", "CAD", now),
+    ]
+
+    if hour in (10, 15):
+        lines.append("")
+        lines.append(
+            f"⚠️ Failed checks: {', '.join(errors)}" if errors
+            else "✅ Monitor is healthy"
+        )
+
+    lines.append(f"Checked: {now:%Y-%m-%d %I:%M %p} ET")
+
+    send_telegram("\n".join(lines))
+
+    state["report_last_sent"] = slot
     save_state(state)
 
 
@@ -309,7 +286,6 @@ def main():
     # Execute both monitors independently
     for monitor, exchange in (
         (gold, "TSX"),
-        (voo, "NYSE"),
         (voo_close, "NYSE"),
     ):
         try:
@@ -337,10 +313,10 @@ def main():
             errors.append(monitor.__name__)
 
     try:
-        health(state, now, errors)
+        report(state, now, errors)
     except RuntimeError as exc:
-        print(f"health failed: {exc}")
-        errors.append("health")
+        print(f"report failed: {exc}")
+        errors.append("report")
 
     if errors:
         print(f"Failed monitors: {errors}")
