@@ -2,6 +2,7 @@ import os
 import json
 import requests
 import yfinance as yf
+import pandas_market_calendars as mcal
 
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -79,6 +80,13 @@ def market_open(now):
             and (9, 30) <= (now.hour, now.minute)
             <= (17, 0)
     )
+
+
+# Holiday check ("TSX" or "NYSE")
+def trading_day(exchange, now):
+    day = now.date().isoformat()
+    calendar = mcal.get_calendar(exchange)
+    return not calendar.schedule(start_date=day, end_date=day).empty
 
 
 # Fetch latest price
@@ -256,6 +264,30 @@ def voo_close(state, now):
     save_state(state)
 
 
+# Health message at 10:00, 12:30 and 3:00 Toronto time
+HEALTH_TIMES = ((10, 0), (12, 30), (15, 0))
+
+
+def health(state, now, errors):
+    today = now.date().isoformat()
+    due = [f"{today} {h:02}:{m:02}" for h, m in HEALTH_TIMES
+           if (now.hour, now.minute) >= (h, m)]
+
+    # One message for the latest due time, never repeated
+    if not due or state.get("health_last_sent", "") >= due[-1]:
+        return
+
+    if errors:
+        status = f"⚠️ Monitor running, but failed: {', '.join(errors)}"
+    else:
+        status = "✅ Monitor is healthy"
+
+    send_telegram(f"{status}\nChecked: {now:%Y-%m-%d %I:%M %p} ET")
+
+    state["health_last_sent"] = due[-1]
+    save_state(state)
+
+
 # Main execution
 def main():
     now = datetime.now(TIMEZONE)
@@ -275,8 +307,16 @@ def main():
     errors = []
 
     # Execute both monitors independently
-    for monitor in (gold, voo, voo_close):
+    for monitor, exchange in (
+        (gold, "TSX"),
+        (voo, "NYSE"),
+        (voo_close, "NYSE"),
+    ):
         try:
+            if not trading_day(exchange, now):
+                print(f"{monitor.__name__} skipped: {exchange} holiday")
+                continue
+
             monitor(state, now)
 
         except Exception as exc:
@@ -295,6 +335,12 @@ def main():
                 print(str(exc))
 
             errors.append(monitor.__name__)
+
+    try:
+        health(state, now, errors)
+    except RuntimeError as exc:
+        print(f"health failed: {exc}")
+        errors.append("health")
 
     if errors:
         print(f"Failed monitors: {errors}")
