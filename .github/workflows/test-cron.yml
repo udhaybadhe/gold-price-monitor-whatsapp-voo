@@ -1,12 +1,24 @@
 name: Test Cron
-
 on:
-  schedule:
-    - cron: '3,8,13,18,23,28,33,38,43,48,53,58 * * * *'
   workflow_dispatch:
-
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - run: echo "Automatic scheduling works"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Send test message every 5 minutes
+        env:
+          TEST_MODE: 'true'
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          for i in 1 2 3 4; do
+            echo "Run $i at $(TZ=America/Toronto date)"
+            python monitor.py
+            if [[ $i -lt 4 ]]; then sleep 300; fi
+          done
