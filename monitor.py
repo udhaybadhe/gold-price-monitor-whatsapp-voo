@@ -507,8 +507,27 @@ def main():
 
     if session.empty:
 
-        print("TSX holiday. Monitoring skipped.")
-        return
+    state = load_state()
+
+    today = now.date().isoformat()
+
+    if state.get("holiday_alert_last_sent", "") != today:
+
+        send_telegram(
+            "🏖️ TSX MARKET HOLIDAY\n\n"
+            "Canadian stock market is closed today.\n\n"
+            "✅ Monitor is running successfully.\n"
+            "⏸️ Gold monitoring paused.\n"
+            "⏸️ VFV health reports paused.\n\n"
+            f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
+        )
+
+        state["holiday_alert_last_sent"] = today
+
+        save_state(state)
+
+    print("TSX holiday. Monitoring skipped.")
+    return
 
     state = load_state()
 
