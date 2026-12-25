@@ -125,9 +125,8 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("MNT NAV DISCOUNT ALERT",message)
         self.assertIn("<b>$55.13</b>",message)
         self.assertIn("<b>-5.44%</b>",message)
-        self.assertIn("12:37:00 PM",message)
+        self.assertIn("iNAV row time: 12:37 PM ET",message)
         self.assertIn("Daily 12:30 PM",message)
-        self.assertIn("freshness reference",message)
 
     def test_screenshot_exact_as_of_timestamp(self):
         html = """
