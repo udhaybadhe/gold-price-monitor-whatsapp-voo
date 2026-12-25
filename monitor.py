@@ -452,11 +452,31 @@ def report(state, now, session, gold_status):
 
         print(f"VFV health check failed: {type(exc).__name__}")
 
-        message = (
-            "⚠️ <b>VFV HEALTH CHECK</b>\n\n"
-            "VFV data unavailable.\n"
-            "Drawdown could not be verified."
-        )
+        if state.get("vfv_fail_alert_sent") != slot:
+
+            message = (
+                "⚠️ <b>VFV HEALTH CHECK</b>\n\n"
+                "VFV data unavailable.\n"
+                "Drawdown could not be verified.\n"
+                "Will retry on the next run."
+            )
+
+            if hour == 12:
+                message += "\n" + gold_price_summary(
+                    now, session
+                )
+
+            message += (
+                f"\n\nGold monitor: {gold_status}"
+                f"\nChecked: {now:%Y-%m-%d %I:%M %p} ET"
+            )
+
+            send_telegram(message)
+
+            state["vfv_fail_alert_sent"] = slot
+            save_state(state)
+
+        return
 
     # Gold prices only at 12:30 PM
     if hour == 12:
