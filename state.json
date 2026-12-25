@@ -1,4 +1,10 @@
 {
     "mnt_above": false,
-    "voo_last_sent": "2026-12-23"
+    "gold_alert_last_sent": "",
+    "holiday_alert_last_sent": "2026-12-25",
+    "vfv_report_last_sent": "",
+    "vfv_last_announced_peak": 0,
+    "vfv_fail_alert_sent": "",
+    "mnt_premium_alert_last_sent": "",
+    "mnt_discount_alert_last_sent": ""
 }
