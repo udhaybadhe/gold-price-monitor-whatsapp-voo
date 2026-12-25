@@ -663,17 +663,12 @@ def mnt_nav(state, now, session):
     )
 
     if nav_time is None:
-        message += "iNAV timestamp unavailable (age unverified).\n"
+        message += "iNAV age unverified.\n"
     else:
-        message += (
-            f"Mint iNAV row time: {nav_time:%Y-%m-%d %I:%M:%S %p} ET\n"
-            "Row time is a freshness reference; calculation time may differ.\n"
-        )
+        message += f"iNAV row time: {nav_time:%I:%M %p} ET\n"
 
     message += (
         f"MNT quote: {quote_time:%I:%M %p} ET\n"
-        "Comparison to intraday indicative NAV (iNAV).\n"
-        "Sources: Royal Canadian Mint / Yahoo Finance\n"
         f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
     )
 
