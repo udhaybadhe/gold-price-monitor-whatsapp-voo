@@ -7,10 +7,10 @@ weekend the Mint normally displays N/A, and the test reports that.
 from datetime import datetime
 from html import escape
 
-import monitor
-
 
 def live_nav_test():
+    import monitor
+
     lines = ["🧪 <b>MNT iNAV LIVE TEST</b>", ""]
     now = datetime.now(monitor.TIMEZONE)
 
