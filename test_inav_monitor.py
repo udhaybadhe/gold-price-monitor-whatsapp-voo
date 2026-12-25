@@ -268,7 +268,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_nav_exact_boundaries_and_normal_range_before_noon(self):
         now = DAY.replace(hour=11, minute=0)
-        for value in ("3.00", "-2.00", "0.00", "2.99", "-1.99"):
+        for value in ("3.00", "-3.00", "0.00", "2.99", "-2.99", "-2.01"):
             with self.subTest(value=value):
                 with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value(value,now)):
                     monitor.mnt_nav(self.state, now, self.session)
@@ -276,14 +276,14 @@ class MonitorTests(unittest.TestCase):
 
     def test_nav_premium_discount_independent_and_deduplicated(self):
         now = DAY.replace(hour=11,minute=0)
-        for value in ("3.01", "4.00", "-2.01", "-3.00"):
+        for value in ("3.01", "4.00", "-3.01", "-4.00"):
             with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value(value,now)):
                 monitor.mnt_nav(self.state, now, self.session)
         self.assertEqual(self.send.call_count, 2)
         self.assertIn("<b>MNT NAV PREMIUM ALERT</b>", self.send.call_args_list[0].args[0])
         self.assertIn("<b>+3.01%</b>", self.send.call_args_list[0].args[0])
         self.assertIn("<b>MNT NAV DISCOUNT ALERT</b>", self.send.call_args_list[1].args[0])
-        self.assertIn("<b>-2.01%</b>", self.send.call_args_list[1].args[0])
+        self.assertIn("<b>-3.01%</b>", self.send.call_args_list[1].args[0])
 
     def test_nav_next_day_alerts_again(self):
         for now in (DAY, DAY + timedelta(days=1)):
