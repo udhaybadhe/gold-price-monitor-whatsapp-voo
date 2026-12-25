@@ -1,3 +1,4 @@
+
 import os
 import json
 import requests
@@ -46,7 +47,8 @@ def send_telegram(message):
             url,
             json={
                 "chat_id": TELEGRAM_CHAT_ID,
-                "text": message
+                "text": message,
+                "parse_mode": "HTML"
             },
             timeout=20
         )
@@ -251,9 +253,9 @@ def gold(state, now, session):
         message = (
             "🚨🚨🚨 ALERT! ALERT! ALERT!\n\n"
             "MNT IS ABOVE ZGLD!\n\n"
-            f"MNT: ${mnt:.2f} CAD\n"
-            f"ZGLD: ${zgld:.2f} CAD\n"
-            f"Difference: +${difference:.2f} CAD\n\n"
+            f"MNT: <b>${mnt:.2f}</b> CAD\n"
+            f"ZGLD: <b>${zgld:.2f}</b> CAD\n"
+            f"Difference: <b>+${difference:.2f}</b> CAD\n\n"
             f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
         )
 
@@ -352,7 +354,7 @@ def vfv_health(state, now, session):
     )
 
     lines = [
-        "📊 VFV HEALTH CHECK",
+        "📊 <b>VFV HEALTH CHECK</b>",
         ""
     ]
 
@@ -364,7 +366,7 @@ def vfv_health(state, now, session):
         ])
 
     lines.extend([
-        f"Down from peak: {drawdown:.2f}%",
+        f"Down from peak: <b>{drawdown:.2f}%</b>",
         "",
         meter,
         f"Status: {status}",
@@ -385,7 +387,7 @@ def gold_price_summary(now, session):
 
     lines = [
         "",
-        "🥇 GOLD ETF PRICES"
+        "🥇 <b>GOLD ETF PRICES</b>"
     ]
 
     for symbol in (GOLD_SYMBOL_1, GOLD_SYMBOL_2):
@@ -397,7 +399,7 @@ def gold_price_summary(now, session):
             )
 
             lines.append(
-                f"{symbol}: ${price:.2f} CAD"
+                f"{symbol}: <b>${price:.2f}</b> CAD"
                 f" ({quote_label})"
             )
 
@@ -451,7 +453,7 @@ def report(state, now, session, gold_status):
         print(f"VFV health check failed: {type(exc).__name__}")
 
         message = (
-            "⚠️ VFV HEALTH CHECK\n\n"
+            "⚠️ <b>VFV HEALTH CHECK</b>\n\n"
             "VFV data unavailable.\n"
             "Drawdown could not be verified."
         )
@@ -493,7 +495,7 @@ def main():
     if os.getenv("TEST_MODE", "false").lower() == "true":
 
         send_telegram(
-            "🥇 Gold & 📊 VFV Monitor\n\n"
+            "🥇 Gold &amp; 📊 VFV Monitor\n\n"
             "✅ Running successfully!"
         )
 
@@ -534,8 +536,6 @@ def main():
     state = load_state()
 
     errors = []
-
- 
 
     # Gold crossover runs every 30 minutes
     try:
