@@ -372,7 +372,7 @@ def mint_inav_number(value):
     )
 
     if match is None:
-        raise ValueError("Mint CAD iNAV unavailable or invalid")
+        raise ValueError("Mint CAD iNAV value is N/A or invalid")
 
     nav = Decimal(match.group(1).replace(",", ""))
     if not nav.is_finite() or nav <= 0:
