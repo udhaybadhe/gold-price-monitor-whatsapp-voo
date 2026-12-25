@@ -1,0 +1,453 @@
+"""Offline regression tests for monitor.py.
+
+Run: python -m unittest -v test_inav_monitor
+All network calls and Telegram sends are mocked. No real state.json is touched.
+"""
+import json
+import os
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+# Fake credentials are only used for importing the module during offline tests.
+with patch.dict(os.environ, {
+    "TELEGRAM_BOT_TOKEN": "offline-test",
+    "TELEGRAM_CHAT_ID": "offline-test",
+    "TEST_MODE": "false"
+}):
+    import monitor
+
+import pandas as pd
+
+D = Decimal
+DAY = datetime(2026, 12, 29, 12, 30, tzinfo=monitor.TIMEZONE)
+
+
+def session_for(now):
+    return SimpleNamespace(
+        empty=False,
+        iloc=[{
+            "market_open": now.replace(hour=9, minute=30, second=0, microsecond=0),
+            "market_close": now.replace(hour=16, minute=0, second=0, microsecond=0)
+        }]
+    )
+
+
+def mint_html(cad="$53.96", usd="$39.62", timestamp="2026-12-29 12:00 PM ET",
+              cad_first=True, attached_timestamp=False):
+    if cad_first:
+        header = "<th>MNT ($CDN)</th><th>MNT.U ($US)</th>"
+        cad_cell = f"<td>{cad}</td>"
+        usd_cell = f"<td>{usd}</td>"
+    else:
+        header = "<th>MNT.U ($US)</th><th>MNT ($CDN)</th>"
+        cad_cell = f"<td>{cad}</td>"
+        usd_cell = f"<td>{usd}</td>"
+    if timestamp is not None and attached_timestamp:
+        cad_cell = f'<td data-inav-timestamp="{timestamp}">{cad}</td>'
+    cells = cad_cell + usd_cell if cad_first else usd_cell + cad_cell
+    stamp = ""
+    if timestamp is not None and not attached_timestamp:
+        times = f"<td>{timestamp}</td><td>N/A</td>" if cad_first else f"<td>N/A</td><td>{timestamp}</td>"
+        stamp = f"<tr><td>iNAV as of</td>{times}</tr>"
+    return f"""
+    <table>
+      <tr><td>Program Net Asset Value</td><td>$1,009,954,765 CAD</td></tr>
+      <tr><td>ETRs Outstanding</td><td>18,716,872.00</td></tr>
+    </table>
+    <p>Calculated at 4:30 p.m. (Toronto time) as of 12/24/2026</p>
+    <table>
+      <tr><th></th>{header}</tr>
+      <tr><td>Last Traded Price</td><td>$10.12</td><td>$13.45</td></tr>
+      <tr><td>iNAV</td>{cells}</tr>
+      <tr><td>Premium/Discount to iNAV</td><td>+99.99%</td><td>-99.99%</td></tr>
+      <tr><td>Last Trade</td><td>2026-12-29 12:25 PM ET</td><td>N/A</td></tr>
+      {stamp}
+    </table>
+    """
+
+
+class MonitorTests(unittest.TestCase):
+    def setUp(self):
+        self.state = {}
+        self.session = session_for(DAY)
+        self.send = self.enterContext(patch.object(monitor, "send_telegram"))
+        self.save = self.enterContext(patch.object(monitor, "save_state"))
+        # Fail closed if any test accidentally tries to use a real network.
+        self.enterContext(patch.object(monitor.requests, "post", side_effect=AssertionError("Real HTTP blocked")))
+        self.fetch = self.enterContext(patch.object(monitor.requests, "get", side_effect=AssertionError("Real HTTP blocked")))
+        self.enterContext(patch.object(monitor.yf, "Ticker", side_effect=AssertionError("Real Yahoo lookup blocked")))
+
+    def page(self, html):
+        self.fetch.side_effect = None
+        self.fetch.return_value = SimpleNamespace(text=html, raise_for_status=lambda: None)
+
+    def nav_value(self, value, now=DAY):
+        nav = D("53.96")
+        price = nav * (D("1") + D(value)/100)
+        return D(value), price, nav, now - timedelta(minutes=15), now
+
+    def test_nav_parse_correct_cad_column_in_both_orders(self):
+        for cad_first in (True, False):
+            self.page(mint_html(cad_first=cad_first))
+            nav, time = monitor.fetch_mnt_inav()
+            self.assertEqual(nav, D("53.96"))
+            self.assertEqual(time, DAY.replace(minute=0))
+            self.assertEqual(monitor.calculate_nav_difference(D("52.13"), nav).quantize(D("0.01")), D("-3.39"))
+
+    def test_nav_invalid_values_do_not_fall_back_to_usd_or_daily_nav(self):
+        for val in ("N/A", "", "0", "-1", "abc", "NaN", "Infinity", "53.96%", "53,9.6"):
+            with self.subTest(val=val), self.assertRaises(ValueError):
+                monitor.extract_mnt_inav(mint_html(cad=val))
+        with self.assertRaises(ValueError):
+            monitor.extract_mnt_inav("<html>No table</html>")
+
+    def test_nav_timestamp_from_iNAV_cell(self):
+        nav, time = monitor.extract_mnt_inav(mint_html(attached_timestamp=True))
+        self.assertEqual(nav,D("53.96"))
+        self.assertEqual(time,DAY.replace(minute=0))
+
+    def test_nav_timestamp_missing_never_uses_last_trade_or_daily_note(self):
+        self.assertEqual(monitor.extract_mnt_inav(mint_html(timestamp=None)), (D("53.96"),None))
+        self.assertEqual(monitor.extract_mnt_inav(mint_html(timestamp="12:00 PM")), (D("53.96"),None))
+
+    def test_nav_strict_missing_timestamp(self):
+        self.page(mint_html(timestamp=None))
+        with patch.object(monitor,"NAV_ALLOW_UNVERIFIED_AGE",False), self.assertRaisesRegex(ValueError,"timestamp unavailable"):
+            monitor.get_mnt_nav(DAY,self.session)
+
+    def test_nav_optional_unverified_age_accepted_and_labeled(self):
+        self.page(mint_html(timestamp=None))
+        with patch.object(monitor,"NAV_ALLOW_UNVERIFIED_AGE",True), patch.object(
+            monitor,"get_price",return_value=(D("52.13"),DAY)
+        ) as price:
+            monitor.mnt_nav(self.state,DAY,self.session)
+            price.assert_called_once_with("MNT.TO")
+        msg = self.send.call_args.args[0]
+        self.assertIn("age unverified",msg)
+        self.assertIn("<b>-3.39%</b>",msg)
+        self.assertIn("<b>$53.96</b>",msg)
+
+    def test_nav_validating_mint_timestamp_90_minute_boundary(self):
+        for age, accepted in [(15,True),(90,True),(91,False),(1440,False),(-2,False)]:
+            with self.subTest(age=age), patch.object(
+                monitor,"fetch_mnt_inav",return_value=(D("53.96"),DAY-timedelta(minutes=age))
+            ), patch.object(monitor,"get_price",return_value=(D("52.13"),DAY)), patch.object(
+                monitor,"NAV_ALLOW_UNVERIFIED_AGE",True
+            ):
+                if accepted:
+                    self.assertEqual(monitor.get_mnt_nav(DAY,self.session)[1],D("52.13"))
+                else:
+                    with self.assertRaises(ValueError):
+                        monitor.get_mnt_nav(DAY,self.session)
+
+    def test_nav_yahoo_90_minute_boundary(self):
+        with patch.object(monitor,"fetch_mnt_inav",return_value=(D("53.96"),DAY)):
+            for age, accepted in [(90,True),(91,False),(1440,False),(-2,False)]:
+                with patch.object(monitor,"get_price",return_value=(D("52.13"),DAY-timedelta(minutes=age))):
+                    if accepted:
+                        self.assertEqual(monitor.get_mnt_nav(DAY,self.session)[1],D("52.13"))
+                    else:
+                        with self.assertRaises(ValueError):
+                            monitor.get_mnt_nav(DAY,self.session)
+
+    def test_nav_unsynchronized_quote_rejection(self):
+        with patch.object(monitor,"fetch_mnt_inav",return_value=(D("53.96"),DAY-timedelta(minutes=90))), patch.object(
+            monitor,"get_price",return_value=(D("52.13"),DAY+timedelta(minutes=1))
+        ), self.assertRaisesRegex(ValueError,"not synchronized"):
+            monitor.get_mnt_nav(DAY,self.session)
+
+    def test_nav_numerical_recovery_after_na(self):
+        with patch.object(monitor,"get_price",return_value=(D("52.13"),DAY)):
+            self.page(mint_html(cad="N/A"))
+            monitor.mnt_nav(self.state,DAY,self.session)
+            self.page(mint_html(cad="$53.96"))
+            monitor.mnt_nav(self.state,DAY+timedelta(minutes=15),self.session)
+        self.assertEqual(self.send.call_count,2)
+        self.assertIn("unavailable",self.send.call_args_list[0].args[0])
+        self.assertIn("MNT NAV DISCOUNT ALERT",self.send.call_args_list[1].args[0])
+
+    def test_nav_yahoo_fetch_exception_retries(self):
+        self.page(mint_html())
+        with patch.object(monitor,"get_price",side_effect=RuntimeError("offline")):
+            monitor.mnt_nav(self.state,DAY,self.session)
+            monitor.mnt_nav(self.state,DAY+timedelta(minutes=15),self.session)
+        self.assertEqual(self.send.call_count,1)
+        self.assertIn("Yahoo MNT price unavailable",self.send.call_args.args[0])
+        self.assertNotIn("mnt_nav_report_last_sent",self.state)
+
+    def test_nav_http_failure_before_noon_skips_without_alert(self):
+        self.fetch.side_effect = monitor.requests.RequestException("offline test")
+        monitor.mnt_nav(self.state, DAY.replace(hour=11), self.session)
+        self.send.assert_not_called()
+        self.save.assert_not_called()
+
+    def test_nav_exact_boundaries_and_normal_range_before_noon(self):
+        now = DAY.replace(hour=11, minute=0)
+        for value in ("3.00", "-2.00", "0.00", "2.99", "-1.99"):
+            with self.subTest(value=value):
+                with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value(value,now)):
+                    monitor.mnt_nav(self.state, now, self.session)
+        self.send.assert_not_called()
+
+    def test_nav_premium_discount_independent_and_deduplicated(self):
+        now = DAY.replace(hour=11,minute=0)
+        for value in ("3.01", "4.00", "-2.01", "-3.00"):
+            with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value(value,now)):
+                monitor.mnt_nav(self.state, now, self.session)
+        self.assertEqual(self.send.call_count, 2)
+        self.assertIn("<b>MNT NAV PREMIUM ALERT</b>", self.send.call_args_list[0].args[0])
+        self.assertIn("<b>+3.01%</b>", self.send.call_args_list[0].args[0])
+        self.assertIn("<b>MNT NAV DISCOUNT ALERT</b>", self.send.call_args_list[1].args[0])
+        self.assertIn("<b>-2.01%</b>", self.send.call_args_list[1].args[0])
+
+    def test_nav_next_day_alerts_again(self):
+        for now in (DAY, DAY + timedelta(days=1)):
+            with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("3.45", now)):
+                monitor.mnt_nav(self.state, now, session_for(now))
+        self.assertEqual(self.send.call_count, 2)
+
+    def test_nav_noon_report_even_normal_and_dedup(self):
+        with patch.object(monitor,"get_mnt_nav",return_value=self.nav_value("1.00")):
+            monitor.mnt_nav(self.state,DAY.replace(hour=11,minute=59),self.session)
+            self.send.assert_not_called()
+            monitor.mnt_nav(self.state,DAY.replace(hour=12,minute=0),self.session)
+            monitor.mnt_nav(self.state,DAY,self.session)
+        self.assertEqual(self.send.call_count,1)
+        self.assertIn("Daily 12:00 PM",self.send.call_args.args[0])
+        self.assertIn("<b>+1.00%</b>",self.send.call_args.args[0])
+
+    def test_nav_noon_threshold_and_report_one_message(self):
+        with patch.object(monitor,"get_mnt_nav",return_value=self.nav_value("-3.39")):
+            monitor.mnt_nav(self.state,DAY,self.session)
+            monitor.mnt_nav(self.state,DAY,self.session)
+        self.assertEqual(self.send.call_count,1)
+        self.assertIn("MNT NAV DISCOUNT ALERT",self.send.call_args.args[0])
+        self.assertIn("Daily 12:00 PM",self.send.call_args.args[0])
+        self.assertEqual(self.state["mnt_discount_alert_last_sent"],DAY.date().isoformat())
+        self.assertEqual(self.state["mnt_nav_report_last_sent"],DAY.date().isoformat())
+
+    def test_nav_noon_report_after_both_thresholds_sent(self):
+        today = DAY.date().isoformat()
+        state = {"mnt_premium_alert_last_sent":today,"mnt_discount_alert_last_sent":today}
+        with patch.object(monitor,"get_mnt_nav",return_value=self.nav_value("4.50")):
+            monitor.mnt_nav(state,DAY,self.session)
+        self.assertEqual(self.send.call_count,1)
+        self.assertIn("MNT NAV CHECK",self.send.call_args.args[0])
+        self.assertIn("<b>+4.50%</b>",self.send.call_args.args[0])
+
+    def test_nav_noon_failure_warning_once_then_recovers(self):
+        with patch.object(monitor,"get_mnt_nav",side_effect=ValueError("unavailable")):
+            monitor.mnt_nav(self.state,DAY,self.session)
+            monitor.mnt_nav(self.state,DAY+timedelta(minutes=15),self.session)
+        self.assertEqual(self.send.call_count,1)
+        self.assertIn("Will retry",self.send.call_args.args[0])
+        self.assertNotIn("mnt_nav_report_last_sent",self.state)
+        with patch.object(monitor,"get_mnt_nav",return_value=self.nav_value("1.00")):
+            monitor.mnt_nav(self.state,DAY+timedelta(minutes=30),self.session)
+        self.assertEqual(self.send.call_count,2)
+        self.assertEqual(self.state["mnt_nav_report_last_sent"],DAY.date().isoformat())
+
+    def test_nav_skips_after_close(self):
+        now = DAY.replace(hour=16, minute=0)
+        monitor.mnt_nav(self.state, now, self.session)
+        self.fetch.assert_not_called()
+        self.send.assert_not_called()
+
+    def test_nav_delivery_failure_does_not_mark_alert(self):
+        self.send.side_effect = RuntimeError("mock Telegram failure")
+        with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("3.45")):
+            with self.assertRaises(RuntimeError):
+                monitor.mnt_nav(self.state, DAY, self.session)
+        self.assertNotIn("mnt_premium_alert_last_sent", self.state)
+        self.assertNotIn("mnt_nav_report_last_sent", self.state)
+        self.save.assert_not_called()
+
+    def gold_prices(self, first, second, offset=0, now=DAY):
+        return [(D(first), now), (D(second), now - timedelta(minutes=offset))]
+
+    def test_gold_below_equal_above_once_per_day(self):
+        for first, second in [("55.00", "55.01"), ("55.00", "55.00"),
+                              ("55.01", "55.00"), ("56.00", "55.00")]:
+            with patch.object(monitor, "get_price", side_effect=self.gold_prices(first, second)):
+                self.assertEqual(monitor.gold(self.state, DAY, self.session), "Operational")
+        self.assertEqual(self.send.call_count, 1)
+        self.assertIn("<b>+$0.01</b>", self.send.call_args.args[0])
+
+    def test_gold_next_day(self):
+        for now in (DAY, DAY + timedelta(days=1)):
+            with patch.object(monitor, "get_price", side_effect=self.gold_prices("55.01", "55.00", now=now)):
+                monitor.gold(self.state, now, session_for(now))
+        self.assertEqual(self.send.call_count, 2)
+
+    def test_gold_unavailable_unsynchronized_and_closed(self):
+        with patch.object(monitor, "get_price", side_effect=ValueError("stale")):
+            self.assertIn("unavailable", monitor.gold(self.state, DAY, self.session))
+        with patch.object(monitor, "get_price", side_effect=self.gold_prices("55.01", "55.00", offset=91)):
+            self.assertIn("unsynchronized", monitor.gold(self.state, DAY, self.session))
+        self.assertEqual(monitor.gold(self.state, DAY.replace(hour=16, minute=0), self.session), "Market closed")
+        self.send.assert_not_called()
+
+    def test_yahoo_quote_validation(self):
+        for age, price, valid in [(90, 55, True), (91, 55, False), (1440, 55, False),
+                                  (-2, 55, False), (1, 0, False)]:
+            with self.subTest(age=age, price=price):
+                stamp = DAY - timedelta(minutes=age)
+                data = pd.DataFrame({"Close":[price]}, index=pd.DatetimeIndex([stamp]))
+                with patch.object(monitor.yf, "Ticker", return_value=SimpleNamespace(history=lambda **kw: data)), patch.object(
+                    monitor, "datetime"
+                ) as clock:
+                    clock.now.return_value = DAY
+                    if valid:
+                        self.assertEqual(monitor.get_price("MNT.TO"), (D("55.00"), stamp))
+                    else:
+                        with self.assertRaises(ValueError):
+                            monitor.get_price("MNT.TO")
+
+    def test_report_morning_recovers_before_afternoon(self):
+        morning = DAY.replace(hour=10, minute=0)
+        with patch.object(monitor, "vfv_health", side_effect=[
+            ValueError("unavailable"), ValueError("unavailable"), ("RECOVERED", None)
+        ]):
+            monitor.report(self.state, morning, self.session, "Operational")
+            monitor.report(self.state, morning + timedelta(minutes=15), self.session, "Operational")
+            monitor.report(self.state, morning + timedelta(minutes=30), self.session, "Operational")
+        self.assertEqual(self.send.call_count, 2)
+        self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 10:00")
+
+    def test_report_delivery_failure_not_marked_sent(self):
+        self.send.side_effect = RuntimeError("mock Telegram failure")
+        with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)):
+            with self.assertRaises(RuntimeError):
+                monitor.report(self.state, DAY.replace(hour=10, minute=0), self.session, "Operational")
+        self.assertNotIn("vfv_report_last_sent", self.state)
+        self.save.assert_not_called()
+
+    def test_vfv_meter_all_thresholds(self):
+        for decline, expected in [(0, "NORMAL"), (4.99, "NORMAL"), (5, "MILD DECLINE"),
+                                  (10, "SIGNIFICANT DECLINE"), (15, "MAJOR DECLINE"), (25, "MAJOR DECLINE")]:
+            with self.subTest(decline=decline):
+                self.assertEqual(monitor.health_meter(decline)[1], expected)
+
+    def test_vfv_ath_and_drawdown(self):
+        history = pd.DataFrame(
+            {"High": [100.0, 105.0], "Close": [99.0, 105.0]},
+            index=pd.DatetimeIndex([DAY - timedelta(days=1), DAY])
+        )
+        with patch.object(monitor.yf, "Ticker", return_value=SimpleNamespace(history=lambda **kw: history)):
+            with patch.object(monitor, "report_price", return_value=(D("105"), "12:30 PM ET")):
+                message, peak = monitor.vfv_health({}, DAY, self.session)
+                self.assertIn("CONGRATULATIONS!", message)
+                self.assertIn("<b>0.00%</b>", message)
+                self.assertEqual(peak, 105.0)
+                message, peak = monitor.vfv_health({"vfv_last_announced_peak":105}, DAY, self.session)
+                self.assertNotIn("CONGRATULATIONS!", message)
+                self.assertIsNone(peak)
+
+    def test_vfv_before_morning_and_two_daily_reports(self):
+        with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)), patch.object(
+            monitor, "gold_price_summary", return_value="AFTERNOON GOLD"
+        ):
+            monitor.report(self.state, DAY.replace(hour=9, minute=45), self.session, "Operational")
+            self.send.assert_not_called()
+            morning = DAY.replace(hour=10, minute=0)
+            monitor.report(self.state, morning, self.session, "Operational")
+            monitor.report(self.state, morning, self.session, "Operational")
+            self.assertEqual(self.send.call_count, 1)
+            self.assertNotIn("AFTERNOON GOLD", self.send.call_args.args[0])
+            monitor.report(self.state, DAY, self.session, "Operational")
+            monitor.report(self.state, DAY, self.session, "Operational")
+            self.assertEqual(self.send.call_count, 2)
+            self.assertIn("AFTERNOON GOLD", self.send.call_args.args[0])
+
+    def test_vfv_retry_both_slots_no_duplicate_warnings(self):
+        with patch.object(monitor, "vfv_health", side_effect=ValueError("unavailable")):
+            with patch.object(monitor, "gold_price_summary", return_value="GOLD"):
+                for now in (DAY.replace(hour=10, minute=0), DAY, DAY + timedelta(minutes=15)):
+                    monitor.report(self.state, now, self.session, "Operational")
+        self.assertEqual(self.send.call_count, 2)
+        self.assertNotIn("vfv_report_last_sent", self.state)
+        self.assertIn("Will retry", self.send.call_args.args[0])
+        self.assertIn("GOLD", self.send.call_args.args[0])
+        with patch.object(monitor, "vfv_health", return_value=("RECOVERED", None)), patch.object(
+            monitor, "gold_price_summary", return_value="GOLD"
+        ):
+            monitor.report(self.state, DAY + timedelta(minutes=30), self.session, "Operational")
+            monitor.report(self.state, DAY + timedelta(minutes=45), self.session, "Operational")
+        self.assertEqual(self.send.call_count, 3)
+        self.assertIn("RECOVERED", self.send.call_args.args[0])
+
+    def test_gold_summary_handles_one_or_both_missing(self):
+        with patch.object(monitor, "report_price", side_effect=[ValueError("stale"), (D("55.78"), "12:30 PM ET")]):
+            summary = monitor.gold_price_summary(DAY, self.session)
+        self.assertIn("MNT.TO: Price unavailable", summary)
+        self.assertIn("ZGLD.TO: <b>$55.78</b>", summary)
+        with patch.object(monitor, "report_price", side_effect=ValueError("unavailable")):
+            self.assertEqual(monitor.gold_price_summary(DAY, self.session).count("Price unavailable"), 2)
+
+    def test_early_close_uses_daily_close(self):
+        session = SimpleNamespace(iloc=[{"market_close":DAY.replace(hour=12, minute=0)}])
+        history = pd.DataFrame({"Close":[100.5]}, index=pd.DatetimeIndex([DAY]))
+        with patch.object(monitor.yf, "Ticker", return_value=SimpleNamespace(history=lambda **kw: history)):
+            self.assertEqual(monitor.report_price(monitor.VFV_SYMBOL, DAY, session), (D("100.50"), "Session close"))
+
+    def test_weekend_and_outside_hours(self):
+        for now in (DAY.replace(hour=8), DAY.replace(hour=17, minute=15),
+                    DAY + timedelta(days=4), DAY + timedelta(days=5)):
+            self.assertFalse(monitor.market_open(now))
+
+    def test_holiday_once_after_ten(self):
+        now = DAY.replace(day=25, hour=10, minute=0)
+        with patch.object(monitor, "datetime") as clock, patch.object(
+            monitor, "market_session", return_value=SimpleNamespace(empty=True)
+        ), patch.object(monitor, "load_state", return_value=self.state), patch.dict(os.environ, {"TEST_MODE":"false"}):
+            clock.now.return_value = now.replace(hour=9, minute=45)
+            monitor.main()
+            self.send.assert_not_called()
+            clock.now.return_value = now
+            monitor.main()
+            monitor.main()
+        self.assertEqual(self.send.call_count, 1)
+        self.assertIn("TSX MARKET HOLIDAY", self.send.call_args.args[0])
+
+    def test_manual_telegram_test_mode(self):
+        with patch.dict(os.environ, {"TEST_MODE":"true"}):
+            monitor.main()
+        self.assertIn("Running successfully!", self.send.call_args.args[0])
+
+    def test_independent_monitors_on_error(self):
+        with patch.object(monitor, "datetime") as clock, patch.object(
+            monitor, "market_session", return_value=self.session
+        ), patch.object(monitor, "load_state", return_value=self.state), patch.dict(
+            os.environ, {"TEST_MODE":"false"}
+        ), patch.object(monitor, "gold", side_effect=RuntimeError("mock")), patch.object(
+            monitor, "mnt_nav"
+        ) as nav, patch.object(monitor, "report") as report:
+            clock.now.return_value = DAY
+            with self.assertRaises(SystemExit) as err:
+                monitor.main()
+        self.assertEqual(err.exception.code, 1)
+        nav.assert_called_once()
+        report.assert_called_once()
+
+
+class StateTests(unittest.TestCase):
+    def test_state_file_roundtrip_and_empty_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "state.json"
+            with patch.object(monitor, "STATE_FILE", path):
+                self.assertIn("mnt_premium_alert_last_sent", monitor.load_state())
+                monitor.save_state({"gold_alert_last_sent":"2026-12-29"})
+                self.assertEqual(monitor.load_state(), {"gold_alert_last_sent":"2026-12-29"})
+                # Documents the current behavior: empty JSON is invalid.
+                path.write_text("")
+                with self.assertRaises(json.JSONDecodeError):
+                    monitor.load_state()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

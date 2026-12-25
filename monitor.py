@@ -34,7 +34,12 @@ MAX_PRICE_AGE = 90
 MAX_TIME_DIFFERENCE = 90
 
 MNT_NAV_URL = "https://www.reserves.mint.ca/tsx_gold/investors/net-asset-value/"
-NAV_REPORT_TIME = (12, 0)
+NAV_REPORT_TIME = (12, 30)
+NAV_MAX_AGE = 90
+
+# True: accept numeric iNAV without a timestamp and label its age unverified.
+# False: require a verifiable iNAV timestamp no older than 90 minutes.
+NAV_ALLOW_UNVERIFIED_AGE = False
 
 
 # =====================================
@@ -290,22 +295,25 @@ def gold(state, now, session):
 
 
 # =====================================
-# MNT DAILY NAV PREMIUM / DISCOUNT
+# MNT INTRADAY NAV PREMIUM / DISCOUNT
 # =====================================
 
 class MintTableParser(HTMLParser):
-    """Read the Mint's tables and date note without extra dependencies."""
+    """Read table cells and explicitly attached timestamp metadata."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.tables = []
         self.stack = []
-        self.text_parts = []
         self.hidden = 0
 
     def handle_starttag(self, tag, attrs):
         if tag in ("script", "style"):
             self.hidden += 1
+            return
+        if self.hidden:
+            return
+
         if tag == "table":
             table = {"rows": [], "row": None, "cell": None}
             self.tables.append(table["rows"])
@@ -315,25 +323,33 @@ class MintTableParser(HTMLParser):
             if tag == "tr":
                 table["row"] = []
             elif tag in ("td", "th") and table["row"] is not None:
-                table["cell"] = []
+                table["cell"] = {"parts": [], "times": []}
             elif tag == "br" and table["cell"] is not None:
-                table["cell"].append(" ")
+                table["cell"]["parts"].append(" ")
+
+            if table["cell"] is not None:
+                for name, value in attrs:
+                    if value and (
+                        name in ("data-inav-timestamp", "data-timestamp")
+                        or (tag == "time" and name == "datetime")
+                    ):
+                        table["cell"]["times"].append(value)
 
     def handle_data(self, data):
-        if self.hidden:
-            return
-        self.text_parts.append(data)
-        if self.stack and self.stack[-1]["cell"] is not None:
-            self.stack[-1]["cell"].append(data)
+        if not self.hidden and self.stack and self.stack[-1]["cell"] is not None:
+            self.stack[-1]["cell"]["parts"].append(data)
 
     def handle_endtag(self, tag):
         if tag in ("script", "style"):
             self.hidden = max(0, self.hidden - 1)
-        if not self.stack:
             return
+        if self.hidden or not self.stack:
+            return
+
         table = self.stack[-1]
         if tag in ("td", "th") and table["cell"] is not None:
-            cell = " ".join("".join(table["cell"]).split())
+            cell = table["cell"]
+            cell["text"] = " ".join("".join(cell.pop("parts")).split())
             table["row"].append(cell)
             table["cell"] = None
         elif tag == "tr" and table["row"] is not None:
@@ -343,63 +359,126 @@ class MintTableParser(HTMLParser):
             self.stack.pop()
 
 
-def extract_daily_nav(html):
-    """Calculate CAD NAV per ETR from the Mint's daily official figures."""
-
-    parser = MintTableParser()
-    parser.feed(html)
-
-    total_cad = None
-    units = None
-
-    for table in parser.tables:
-        rows = {
-            row[0].strip().rstrip(":").casefold(): " ".join(row[1:])
-            for row in table if len(row) >= 2
-        }
-        if "program net asset value" not in rows or "etrs outstanding" not in rows:
-            continue
-
-        cad_match = re.search(
-            r"\$?\s*([\d,]+(?:\.\d+)?)\s*(?:CAD|CDN)\b",
-            rows["program net asset value"],
-            flags=re.I
-        )
-        units_match = re.fullmatch(
-            r"\s*([\d,]+(?:\.\d+)?)\s*", rows["etrs outstanding"]
-        )
-        if cad_match is None or units_match is None:
-            raise ValueError("Mint CAD NAV or ETR count unavailable")
-
-        total_cad = Decimal(cad_match.group(1).replace(",", ""))
-        units = Decimal(units_match.group(1).replace(",", ""))
-        break
-
-    if total_cad is None or units is None or total_cad <= 0 or units <= 0:
-        raise ValueError("Mint daily NAV table unavailable or invalid")
-
-    # The Mint publishes the date beside the daily calculation note.
-    # Do not guess an NAV date from the HTTP request timestamp.
-    page_text = " ".join(" ".join(parser.text_parts).split())
-    date_matches = re.findall(
-        r"4\s*:\s*30\s*p\s*\.?\s*m\s*\.?\s*"
-        r"\(\s*Toronto time\s*\)\s*as of\s*"
-        r"(\d{1,2}/\d{1,2}/\d{4})",
-        page_text,
+def mint_inav_number(value):
+    """Accept only a positive CAD monetary value, never a percentage."""
+    match = re.fullmatch(
+        r"\s*\$?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:CAD|CDN)?\s*",
+        value,
         flags=re.I
     )
 
-    if not date_matches:
-        raise ValueError("Mint NAV publication date unavailable")
+    if match is None:
+        raise ValueError("Mint CAD iNAV unavailable or invalid")
 
-    dates = {datetime.strptime(value, "%m/%d/%Y").date() for value in date_matches}
-    if len(dates) != 1:
-        raise ValueError("Conflicting Mint NAV publication dates")
+    nav = Decimal(match.group(1).replace(",", ""))
+    if not nav.is_finite() or nav <= 0:
+        raise ValueError("Mint CAD iNAV must be positive")
 
-    return total_cad / units, dates.pop()
+    return nav
 
 
-def fetch_daily_nav():
+def mint_inav_timestamp(value):
+    """Require a full date and time; a trade or fetch time is not iNAV time."""
+    value = " ".join(value.strip().split())
+    value = re.sub(
+        r"^(?:as of|updated(?: at)?|last updated(?: at)?)\s*:?\s*",
+        "",
+        value,
+        flags=re.I
+    )
+    if not re.search(r"\d{1,2}:\d{2}", value):
+        return None
+
+    value = re.sub(r"\s+(?:ET|EST|EDT|Toronto time)$", "", value, flags=re.I)
+    try:
+        timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=TIMEZONE)
+        return timestamp.astimezone(TIMEZONE)
+    except ValueError:
+        pass
+
+    for date_fmt in (
+        "%m/%d/%Y", "%m/%d/%y", "%Y-%m-%d",
+        "%m-%d-%Y", "%b %d, %Y", "%B %d, %Y",
+        "%d %b %Y", "%d %B %Y"
+    ):
+        for separator in (" ", ", ", " at "):
+            for time_fmt in ("%I:%M:%S %p", "%I:%M %p", "%H:%M:%S", "%H:%M"):
+                try:
+                    return datetime.strptime(
+                        value, date_fmt + separator + time_fmt
+                    ).replace(tzinfo=TIMEZONE)
+                except ValueError:
+                    continue
+    return None
+
+
+def extract_mnt_inav(html):
+    """Read only the iNAV row under MNT ($CDN), not MNT.U or daily NAV."""
+    parser = MintTableParser()
+    parser.feed(html)
+    parser.close()
+
+    candidates = []
+    for table in parser.tables:
+        for header in table:
+            for index, cell in enumerate(header):
+                if not re.fullmatch(
+                    r"MNT\s*\(\s*\$?\s*(?:CDN|CAD)\s*\)",
+                    cell["text"],
+                    flags=re.I
+                ):
+                    continue
+
+                # A row with a blank corner cell normally puts MNT at index
+                # 1. If the corner is omitted, data still has a row label.
+                col = index if index > 0 else index + 1
+                rows = {
+                    row[0]["text"].strip().rstrip(":").casefold(): row[col]
+                    for row in table
+                    if len(row) > col and row[0]["text"].strip()
+                }
+
+                if "inav" in rows:
+                    candidates.append(rows)
+                    break
+
+    if not candidates:
+        raise ValueError("Mint CAD intraday iNAV table not found")
+
+    values = candidates[0]
+    if len(candidates) != 1:
+        raise ValueError("Ambiguous Mint CAD intraday iNAV table")
+
+    nav = mint_inav_number(values["inav"]["text"])
+
+    # Only use timestamps explicitly associated with iNAV, or a timestamp
+    # for the intraday table itself. Never use the closing NAV's 4:30 date,
+    # the latest MNT trade time, or the time the website was downloaded.
+    raw_times = list(values["inav"]["times"])
+    for key in (
+        "inav timestamp", "inav as of", "inav last updated",
+        "inav time", "inav date/time", "timestamp",
+        "as of", "last updated", "data as of"
+    ):
+        if key in values:
+            raw_times.append(values[key]["text"])
+            raw_times.extend(values[key]["times"])
+
+    timestamps = {
+        timestamp
+        for raw in raw_times
+        if (timestamp := mint_inav_timestamp(raw)) is not None
+    }
+
+    if len(timestamps) > 1:
+        raise ValueError("Conflicting Mint iNAV timestamps")
+
+    return nav, next(iter(timestamps), None)
+
+
+def fetch_mnt_inav():
     try:
         response = requests.get(
             MNT_NAV_URL,
@@ -407,63 +486,61 @@ def fetch_daily_nav():
             timeout=20
         )
         response.raise_for_status()
-
     except requests.RequestException:
-        raise ValueError("Mint NAV website unavailable") from None
+        raise ValueError("Mint iNAV website unavailable") from None
 
-    return extract_daily_nav(response.text)
-
-
-def previous_trading_date(now):
-    """Use the TSX calendar rather than assuming yesterday was a trading day."""
-
-    calendar = mcal.get_calendar("TSX")
-    history = calendar.schedule(
-        start_date=(now.date() - timedelta(days=30)).isoformat(),
-        end_date=(now.date() - timedelta(days=1)).isoformat()
-    )
-
-    if history.empty:
-        raise ValueError("Previous TSX trading date unavailable")
-
-    return history.index[-1].date()
+    return extract_mnt_inav(response.text)
 
 
 def calculate_nav_difference(price, nav):
     if not price.is_finite() or not nav.is_finite() or price <= 0 or nav <= 0:
-        raise ValueError("Invalid MNT price or daily NAV")
+        raise ValueError("Invalid MNT price or iNAV")
     return (price - nav) / nav * Decimal("100")
 
 
-def get_mnt_nav(now, session):
-    # During the session, the latest official daily NAV is normally from
-    # the previous trading day (the Mint calculates it after the close).
-    nav, nav_date = fetch_daily_nav()
+def get_mnt_nav(now, session, nav_data=None):
+    nav, nav_time = fetch_mnt_inav() if nav_data is None else nav_data
 
-    if nav_date != previous_trading_date(now):
-        raise ValueError("Mint NAV is not from the latest completed trading day")
+    if nav_time is None:
+        if not NAV_ALLOW_UNVERIFIED_AGE:
+            raise ValueError("Mint iNAV timestamp unavailable")
+        print("Mint iNAV timestamp unavailable - age unverified.")
+    else:
+        if nav_time.date() != now.date():
+            raise ValueError("Mint iNAV is from another trading day")
+        if now - nav_time > timedelta(minutes=NAV_MAX_AGE):
+            raise ValueError(f"Mint iNAV is older than {NAV_MAX_AGE} minutes")
+        if nav_time > now + timedelta(minutes=1):
+            raise ValueError("Invalid Mint iNAV timestamp")
+        if not session.iloc[0]["market_open"] <= nav_time <= session.iloc[0]["market_close"]:
+            raise ValueError("Mint iNAV timestamp is outside the trading session")
 
-    # Reuse existing Yahoo Finance 90-minute freshness validation.
-    price, quote_time = get_price(GOLD_SYMBOL_1)
+    # The market price comes from Yahoo, not the Mint's last traded price.
+    try:
+        price, quote_time = get_price(GOLD_SYMBOL_1)
+    except ValueError:
+        raise
+    except Exception:
+        raise ValueError("Yahoo MNT price unavailable") from None
+
     if quote_time.date() != now.date():
         raise ValueError("MNT quote is from another trading day")
-
     if now - quote_time > timedelta(minutes=MAX_PRICE_AGE):
         raise ValueError("MNT quote is older than the freshness limit")
-
     if quote_time > now + timedelta(minutes=1):
         raise ValueError("MNT quote timestamp is invalid")
-
     if not session.iloc[0]["market_open"] <= quote_time <= session.iloc[0]["market_close"]:
         raise ValueError("MNT quote is outside the trading session")
 
-    premium = calculate_nav_difference(price, nav)
+    if nav_time is not None and abs(quote_time - nav_time) > timedelta(minutes=MAX_TIME_DIFFERENCE):
+        raise ValueError("MNT price and iNAV quotes are not synchronized")
 
-    return premium, price, nav, nav_date, quote_time
+    premium = calculate_nav_difference(price, nav)
+    return premium, price, nav, nav_time, quote_time
 
 
 def mnt_nav(state, now, session):
-    print("Checking MNT price against published daily NAV...")
+    print("Checking MNT price against Mint CAD iNAV...")
 
     market_open_time = session.iloc[0]["market_open"]
     market_close_time = session.iloc[0]["market_close"]
@@ -494,7 +571,7 @@ def mnt_nav(state, now, session):
         return
 
     try:
-        premium, price, nav, nav_date, quote_time = get_mnt_nav(now, session)
+        premium, price, nav, nav_time, quote_time = get_mnt_nav(now, session)
 
     except ValueError as exc:
         print(f"MNT NAV monitor skipped: {exc}")
@@ -503,7 +580,7 @@ def mnt_nav(state, now, session):
             send_telegram(
                 "⚠️ <b>MNT NAV CHECK</b>\n\n"
                 "Daily 12:00 PM NAV report\n"
-                "MNT price or published NAV unavailable.\n"
+                "MNT price or intraday iNAV unavailable.\n"
                 f"Reason: {escape(str(exc))}\n"
                 "Will retry on the next run.\n\n"
                 f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
@@ -544,11 +621,18 @@ def mnt_nav(state, now, session):
 
     message += (
         f"MNT Price: <b>${price:.2f}</b> CAD\n"
-        f"NAV per ETR: <b>${nav:.2f}</b> CAD\n"
+        f"iNAV: <b>${nav:.2f}</b> CAD\n"
         f"{label}: <b>{premium:+.2f}%</b>\n\n"
-        f"NAV date: {nav_date:%Y-%m-%d}\n"
+    )
+
+    if nav_time is None:
+        message += "iNAV timestamp unavailable (age unverified).\n"
+    else:
+        message += f"iNAV quote: {nav_time:%Y-%m-%d %I:%M %p} ET\n"
+
+    message += (
         f"MNT quote: {quote_time:%I:%M %p} ET\n"
-        "Comparison to published daily NAV (not iNAV).\n"
+        "Comparison to intraday indicative NAV (iNAV).\n"
         "Sources: Royal Canadian Mint / Yahoo Finance\n"
         f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
     )
@@ -844,7 +928,7 @@ def main():
 
     errors = []
 
-    # Gold crossover runs every 30 minutes
+    # Gold crossover runs every scheduled execution
     try:
 
         gold_status = gold(state, now, session)
