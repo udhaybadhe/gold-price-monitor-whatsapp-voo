@@ -39,7 +39,7 @@ NAV_MAX_AGE = 90
 
 # True: accept numeric iNAV without a timestamp and label its age unverified.
 # False: require a verifiable iNAV timestamp no older than 90 minutes.
-NAV_ALLOW_UNVERIFIED_AGE = False
+NAV_ALLOW_UNVERIFIED_AGE = True
 
 
 # =====================================
@@ -579,7 +579,7 @@ def mnt_nav(state, now, session):
         if noon_due and state.get(failure_key, "") != today:
             send_telegram(
                 "⚠️ <b>MNT NAV CHECK</b>\n\n"
-                "Daily 12:00 PM NAV report\n"
+                "Daily 12:30 PM NAV report\n"
                 "MNT price or intraday iNAV unavailable.\n"
                 f"Reason: {escape(str(exc))}\n"
                 "Will retry on the next run.\n\n"
@@ -617,7 +617,7 @@ def mnt_nav(state, now, session):
     message = heading + "\n\n"
 
     if noon_due:
-        message += "Daily 12:00 PM NAV report\n\n"
+        message += "Daily 12:30 PM NAV report\n\n"
 
     message += (
         f"MNT Price: <b>${price:.2f}</b> CAD\n"
