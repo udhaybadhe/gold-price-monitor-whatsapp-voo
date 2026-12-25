@@ -1,6 +1,7 @@
 
 import os
 import json
+import re
 import requests
 import yfinance as yf
 import pandas_market_calendars as mcal
@@ -9,6 +10,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from decimal import Decimal
 from pathlib import Path
+from html.parser import HTMLParser
 
 
 # =====================================
@@ -29,6 +31,13 @@ REPORT_TIMES = ((10, 0), (12, 30))
 
 MAX_PRICE_AGE = 90
 MAX_TIME_DIFFERENCE = 90
+
+MNT_NAV_URL = "https://www.reserves.mint.ca/tsx_gold/investors/net-asset-value/"
+NAV_MAX_AGE = 90
+
+# False: skip if no timestamp can be verified.
+# True: allow available Mint values with a clearly marked unverified age.
+NAV_ALLOW_UNVERIFIED_AGE = False
 
 
 # =====================================
@@ -83,7 +92,9 @@ def load_state():
         "mnt_above": False,
         "gold_alert_last_sent": "",
         "vfv_report_last_sent": "",
-        "vfv_last_announced_peak": 0
+        "vfv_last_announced_peak": 0,
+        "mnt_premium_alert_last_sent": "",
+        "mnt_discount_alert_last_sent": ""
     }
 
 
@@ -277,6 +288,338 @@ def gold(state, now, session):
     save_state(state)
 
     return "Operational"
+
+
+# =====================================
+# MNT NAV PREMIUM / DISCOUNT MONITOR
+# =====================================
+
+class MintTableParser(HTMLParser):
+    """Read HTML table cells without adding a Python dependency."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.tables = []
+        self.stack = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "table":
+            table = {"rows": [], "row": None, "cell": None}
+            self.tables.append(table["rows"])
+            self.stack.append(table)
+
+        elif self.stack:
+            table = self.stack[-1]
+
+            if tag == "tr":
+                table["row"] = []
+
+            elif tag in ("td", "th") and table["row"] is not None:
+                table["cell"] = []
+
+            elif tag == "br" and table["cell"] is not None:
+                table["cell"].append(" ")
+
+    def handle_data(self, data):
+        if self.stack and self.stack[-1]["cell"] is not None:
+            self.stack[-1]["cell"].append(data)
+
+    def handle_endtag(self, tag):
+        if not self.stack:
+            return
+
+        table = self.stack[-1]
+
+        if tag in ("td", "th") and table["cell"] is not None:
+            cell = " ".join("".join(table["cell"]).split())
+            table["row"].append(cell)
+            table["cell"] = None
+
+        elif tag == "tr" and table["row"] is not None:
+            table["rows"].append(table["row"])
+            table["row"] = None
+
+        elif tag == "table":
+            self.stack.pop()
+
+
+def mint_number(value):
+    """Parse the Mint's displayed CAD price or signed percentage."""
+
+    value = value.strip().replace("−", "-")
+
+    if value.startswith("(") and value.endswith(")"):
+        value = "-" + value[1:-1]
+
+    value = re.sub(r"[\s,$%]", "", value)
+
+    if not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", value):
+        raise ValueError("Mint numeric data unavailable")
+
+    number = Decimal(value)
+
+    if not number.is_finite():
+        raise ValueError("Invalid Mint numeric data")
+
+    return number
+
+
+def mint_timestamp(value):
+    """Parse a full date AND time; never assume a time-only quote is today."""
+
+    value = " ".join(value.strip().split())
+
+    value = re.sub(
+        r"^(?:as of|updated(?: at)?|last trade(?: at)?)\s*:?\s*",
+        "",
+        value,
+        flags=re.I
+    )
+
+    if not re.search(r"\d{1,2}:\d{2}", value):
+        return None
+
+    # The Mint's CAD security data refers to the Toronto market.
+    value = re.sub(r"\s+(?:ET|EST|EDT|Toronto time)$", "", value, flags=re.I)
+
+    try:
+        timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=TIMEZONE)
+
+        return timestamp.astimezone(TIMEZONE)
+
+    except ValueError:
+        pass
+
+    for date_format in (
+        "%m/%d/%Y", "%m/%d/%y", "%Y-%m-%d",
+        "%m-%d-%Y", "%b %d, %Y", "%B %d, %Y",
+        "%d %b %Y", "%d %B %Y"
+    ):
+        for separator in (" ", ", ", " at "):
+            for time_format in (
+                "%I:%M:%S %p", "%I:%M %p", "%H:%M:%S", "%H:%M"
+            ):
+                try:
+                    timestamp = datetime.strptime(
+                        value,
+                        date_format + separator + time_format
+                    )
+                    return timestamp.replace(tzinfo=TIMEZONE)
+
+                except ValueError:
+                    continue
+
+    return None
+
+
+def extract_mnt_nav(html):
+    """Extract only the MNT CAD column, never MNT.U or daily closing NAV."""
+
+    parser = MintTableParser()
+    parser.feed(html)
+
+    nav_table = None
+    mnt_col = None
+
+    for table in parser.tables:
+        for row in table:
+            for index, cell in enumerate(row):
+                if re.fullmatch(
+                    r"MNT\s*\(\s*\$?\s*(?:CDN|CAD)\s*\)",
+                    cell,
+                    flags=re.I
+                ):
+                    if any(
+                        r and r[0].strip().casefold() == "premium/discount to inav"
+                        for r in table
+                    ):
+                        nav_table = table
+                        mnt_col = index
+                        break
+            if nav_table is not None:
+                break
+        if nav_table is not None:
+            break
+
+    if nav_table is None:
+        raise ValueError("MNT CAD intraday NAV table not found")
+
+    values = {
+        row[0].strip().rstrip(":").casefold(): row[mnt_col]
+        for row in nav_table
+        if len(row) > mnt_col and row[0].strip()
+    }
+
+    premium = mint_number(values.get("premium/discount to inav", ""))
+    price = mint_number(values.get("last traded price", ""))
+
+    if price <= 0 or premium <= Decimal("-100"):
+        raise ValueError("Invalid MNT intraday values")
+
+    # Prefer an explicitly published intraday NAV timestamp.
+    for key in (
+        "inav timestamp", "inav as of", "inav last updated",
+        "timestamp", "as of", "last updated", "data as of"
+    ):
+        timestamp = mint_timestamp(values.get(key, ""))
+        if timestamp is not None:
+            return premium, timestamp, "iNAV data"
+
+    # If the iNAV table has no timestamp, use a verified MNT trade
+    # timestamp as a freshness proxy (not as the exact iNAV timestamp).
+    for key in ("last trade", "last trade time", "last traded time"):
+        timestamp = mint_timestamp(values.get(key, ""))
+        if timestamp is not None:
+            return premium, timestamp, "MNT last trade"
+
+    # The Mint lists MNT first, followed by MNT.U, in its Pricing
+    # section. Only use the first pricing table, and require its price
+    # to match the MNT CAD intraday price. Never use the USD table.
+    for table in parser.tables:
+        details = {
+            row[0].strip().rstrip(":").casefold(): row[1]
+            for row in table
+            if len(row) == 2
+        }
+
+        if "price" not in details or "last trade" not in details:
+            continue
+
+        try:
+            if mint_number(details["price"]) == price:
+                timestamp = mint_timestamp(details["last trade"])
+
+                if timestamp is not None:
+                    return premium, timestamp, "MNT last trade"
+
+        except ValueError:
+            pass
+
+        break
+
+    return premium, None, None
+
+
+def get_mnt_nav(now, session):
+
+    try:
+        response = requests.get(
+            MNT_NAV_URL,
+            headers={
+                "Accept": "text/html",
+                "Cache-Control": "no-cache"
+            },
+            timeout=20
+        )
+        response.raise_for_status()
+
+    except requests.RequestException:
+        raise ValueError("Mint NAV website unavailable") from None
+
+    premium, timestamp, timestamp_label = extract_mnt_nav(response.text)
+
+    if timestamp is None:
+        if not NAV_ALLOW_UNVERIFIED_AGE:
+            raise ValueError("Mint NAV timestamp unavailable")
+        return premium, None, None
+
+    if timestamp.date() != now.date():
+        raise ValueError("Mint NAV quote is from another day")
+
+    if now - timestamp > timedelta(minutes=NAV_MAX_AGE):
+        raise ValueError(f"Mint NAV quote is older than {NAV_MAX_AGE} minutes")
+
+    if timestamp > now + timedelta(minutes=1):
+        raise ValueError("Invalid Mint NAV timestamp")
+
+    if not (
+        session.iloc[0]["market_open"]
+        <= timestamp
+        <= session.iloc[0]["market_close"]
+    ):
+        raise ValueError("Mint NAV quote is outside the trading session")
+
+    return premium, timestamp, timestamp_label
+
+
+def mnt_nav(state, now, session):
+
+    print("Checking MNT NAV premium / discount...")
+
+    market_open_time = session.iloc[0]["market_open"]
+    market_close_time = session.iloc[0]["market_close"]
+
+    if not market_open_time <= now < market_close_time:
+        print("MNT NAV monitor: TSX session closed.")
+        return
+
+    today = now.date().isoformat()
+
+    premium_key = "mnt_premium_alert_last_sent"
+    discount_key = "mnt_discount_alert_last_sent"
+
+    if (
+        state.get(premium_key) == today
+        and state.get(discount_key) == today
+    ):
+        print("Both MNT NAV alerts already sent today.")
+        return
+
+    try:
+        premium, timestamp, timestamp_label = get_mnt_nav(now, session)
+
+    except ValueError as exc:
+        print(f"MNT NAV monitor skipped: {exc}")
+        return
+
+    if premium > Decimal("3"):
+        key = premium_key
+        heading = "🚨 <b>MNT NAV PREMIUM ALERT</b>"
+        description = "MNT is trading above NAV!"
+        label = "Premium"
+
+    elif premium < Decimal("-2"):
+        key = discount_key
+        heading = "🟢 <b>MNT NAV DISCOUNT ALERT</b>"
+        description = "MNT is trading below NAV!"
+        label = "Discount"
+
+    else:
+        print("MNT NAV premium/discount within thresholds.")
+        return
+
+    if state.get(key) == today:
+        print("MNT NAV alert already sent today.")
+        return
+
+    message = (
+        f"{heading}\n\n"
+        f"{description}\n\n"
+        f"{label}: <b>{premium:+.2f}%</b>\n\n"
+    )
+
+    if timestamp is not None:
+        message += f"{timestamp_label}: {timestamp:%I:%M %p} ET\n"
+
+        if timestamp_label != "iNAV data":
+            message += "iNAV timestamp not published.\n"
+    else:
+        message += "Data timestamp unavailable (age unverified).\n"
+
+    message += (
+        "Source: Royal Canadian Mint\n"
+        f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
+    )
+
+    send_telegram(message)
+
+    state[key] = today
+    save_state(state)
+
+    print("MNT NAV alert sent successfully.")
 
 
 # =====================================
@@ -569,6 +912,17 @@ def main():
         print(f"Gold monitor failed: {type(exc).__name__}")
 
         errors.append("gold")
+
+    # MNT NAV monitoring runs independently every scheduled execution
+    try:
+
+        mnt_nav(state, now, session)
+
+    except Exception as exc:
+
+        print(f"MNT NAV monitor failed: {type(exc).__name__}")
+
+        errors.append("mnt_nav")
 
     # VFV reports at 10 AM and 12:30 PM
     try:
