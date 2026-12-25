@@ -37,9 +37,13 @@ MNT_NAV_URL = "https://www.reserves.mint.ca/tsx_gold/investors/net-asset-value/"
 NAV_REPORT_TIME = (12, 30)
 NAV_MAX_AGE = 90
 
+# The intraday table in the supplied screenshot appears to use DD/MM/YYYY.
+# Set to "MDY" instead if the Mint changes to month-first dates.
+MINT_INAV_DATE_ORDER = "DMY"
+
 # True: accept numeric iNAV without a timestamp and label its age unverified.
 # False: require a verifiable iNAV timestamp no older than 90 minutes.
-NAV_ALLOW_UNVERIFIED_AGE = True
+NAV_ALLOW_UNVERIFIED_AGE = False
 
 
 # =====================================
@@ -324,7 +328,7 @@ class MintTableParser(HTMLParser):
                 table["row"] = []
             elif tag in ("td", "th") and table["row"] is not None:
                 table["cell"] = {"parts": [], "times": []}
-            elif tag == "br" and table["cell"] is not None:
+            elif tag in ("br", "div", "p") and table["cell"] is not None:
                 table["cell"]["parts"].append(" ")
 
             if table["cell"] is not None:
@@ -378,10 +382,15 @@ def mint_inav_number(value):
 
 
 def mint_inav_timestamp(value):
-    """Require a full date and time; a trade or fetch time is not iNAV time."""
+    """Require a full date and time associated with the selected iNAV cell."""
     value = " ".join(value.strip().split())
     value = re.sub(
-        r"^(?:as of|updated(?: at)?|last updated(?: at)?)\s*:?\s*",
+        r"(\d{1,2}/\d{1,2}/\d{4})(?=\d{1,2}:\d{2})",
+        r"\1 ",
+        value
+    )
+    value = re.sub(
+        r"^(?:time of last trade|as of|updated(?: at)?|last updated(?: at)?)\s*:?\s*",
         "",
         value,
         flags=re.I
@@ -398,9 +407,15 @@ def mint_inav_timestamp(value):
     except ValueError:
         pass
 
-    for date_fmt in (
-        "%m/%d/%Y", "%m/%d/%y", "%Y-%m-%d",
-        "%m-%d-%Y", "%b %d, %Y", "%B %d, %Y",
+    # Resolve ambiguous slash dates using a consistent source setting,
+    # not whichever interpretation happens to equal today's date.
+    slash_formats = (
+        ("%d/%m/%Y", "%d/%m/%y", "%m/%d/%Y", "%m/%d/%y")
+        if MINT_INAV_DATE_ORDER == "DMY"
+        else ("%m/%d/%Y", "%m/%d/%y", "%d/%m/%Y", "%d/%m/%y")
+    )
+    for date_fmt in slash_formats + (
+        "%Y-%m-%d", "%m-%d-%Y", "%b %d, %Y", "%B %d, %Y",
         "%d %b %Y", "%d %B %Y"
     ):
         for separator in (" ", ", ", " at "):
@@ -431,9 +446,14 @@ def extract_mnt_inav(html):
                 ):
                     continue
 
-                # A row with a blank corner cell normally puts MNT at index
-                # 1. If the corner is omitted, data still has a row label.
-                col = index if index > 0 else index + 1
+                # If the header omits its blank corner cell, account for
+                # the row-label column for either currency ordering.
+                first_is_currency = re.fullmatch(
+                    r"MNT(?:\.U)?\s*\(" + r"\s*\$?\s*(?:CDN|CAD|US|USD)\s*\)",
+                    header[0]["text"],
+                    flags=re.I
+                )
+                col = index + 1 if first_is_currency else index
                 rows = {
                     row[0]["text"].strip().rstrip(":").casefold(): row[col]
                     for row in table
@@ -451,12 +471,24 @@ def extract_mnt_inav(html):
     if len(candidates) != 1:
         raise ValueError("Ambiguous Mint CAD intraday iNAV table")
 
-    nav = mint_inav_number(values["inav"]["text"])
+    # The Mint may display the CAD price and "Time of Last Trade" on
+    # separate visual lines inside the SAME iNAV cell. Parse them separately.
+    inav_cell = values["inav"]
+    parts = re.split(
+        r"\s*(?:time of last trade|iNAV as of|iNAV timestamp|iNAV last updated|last updated|as of)\s*:?\s*",
+        inav_cell["text"],
+        maxsplit=1,
+        flags=re.I
+    )
+    nav = mint_inav_number(parts[0])
 
-    # Only use timestamps explicitly associated with iNAV, or a timestamp
-    # for the intraday table itself. Never use the closing NAV's 4:30 date,
-    # the latest MNT trade time, or the time the website was downloaded.
-    raw_times = list(values["inav"]["times"])
+    # Use times attached to the selected CAD iNAV cell or its table.
+    # The row's "Time of Last Trade" is a freshness reference, not
+    # proof of the exact time the Mint calculated the iNAV. Never
+    # substitute the timestamp from the separate stock price row.
+    raw_times = list(inav_cell["times"])
+    if len(parts) == 2:
+        raw_times.append(parts[1])
     for key in (
         "inav timestamp", "inav as of", "inav last updated",
         "inav time", "inav date/time", "timestamp",
@@ -555,6 +587,11 @@ def mnt_nav(state, now, session):
     noon_key = "mnt_nav_report_last_sent"
     failure_key = "mnt_nav_fail_alert_last_sent"
 
+    report_label = now.replace(
+        hour=NAV_REPORT_TIME[0], minute=NAV_REPORT_TIME[1],
+        second=0, microsecond=0
+    ).strftime("%I:%M %p").lstrip("0")
+
     noon_due = (
             (now.hour, now.minute) >= NAV_REPORT_TIME
             and state.get(noon_key, "") != today
@@ -579,7 +616,7 @@ def mnt_nav(state, now, session):
         if noon_due and state.get(failure_key, "") != today:
             send_telegram(
                 "⚠️ <b>MNT NAV CHECK</b>\n\n"
-                "Daily 12:30 PM NAV report\n"
+                f"Daily {report_label} NAV report\n"
                 "MNT price or intraday iNAV unavailable.\n"
                 f"Reason: {escape(str(exc))}\n"
                 "Will retry on the next run.\n\n"
@@ -617,7 +654,7 @@ def mnt_nav(state, now, session):
     message = heading + "\n\n"
 
     if noon_due:
-        message += "Daily 12:30 PM NAV report\n\n"
+        message += f"Daily {report_label} NAV report\n\n"
 
     message += (
         f"MNT Price: <b>${price:.2f}</b> CAD\n"
@@ -628,7 +665,10 @@ def mnt_nav(state, now, session):
     if nav_time is None:
         message += "iNAV timestamp unavailable (age unverified).\n"
     else:
-        message += f"iNAV quote: {nav_time:%Y-%m-%d %I:%M %p} ET\n"
+        message += (
+            f"Mint iNAV row time: {nav_time:%Y-%m-%d %I:%M:%S %p} ET\n"
+            "Row time is a freshness reference; calculation time may differ.\n"
+        )
 
     message += (
         f"MNT quote: {quote_time:%I:%M %p} ET\n"
