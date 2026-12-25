@@ -1,6 +1,6 @@
 """Offline regression tests for monitor.py.
 
-Run: python -m unittest -v test_inav_monitor
+Run: python -m unittest -v test_monitor
 All network calls and Telegram sends are mocked. No real state.json is touched.
 """
 import json
@@ -98,6 +98,87 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(nav, D("53.96"))
             self.assertEqual(time, DAY.replace(minute=0))
             self.assertEqual(monitor.calculate_nav_difference(D("52.13"), nav).quantize(D("0.01")), D("-3.39"))
+
+    def test_inline_inav_timestamp_from_user_example(self):
+        html = """
+        <table>
+        <tr><th></th><th>MNT ($CDN)</th><th>MNT.U ($US)</th></tr>
+        <tr><td>Last Traded Price</td><td><b>$52.13</b><br><b>Time of Last Trade 12/24/2026 12:47:00 PM</b></td>
+        <td>$36.01<br>Time of Last Trade 12/16/2026 9:30:00 AM</td></tr>
+        <tr><td>iNAV</td><td><b>$55.13</b><br><b>Time of Last Trade 12/24/2026 12:37:00 PM</b></td>
+        <td>N/A</td></tr>
+        </table>
+        """
+        nav, stamp = monitor.extract_mnt_inav(html)
+        now = datetime(2026,12,24,12,50,tzinfo=monitor.TIMEZONE)
+        self.assertEqual(nav,D("55.13"))
+        self.assertEqual(stamp,now.replace(minute=37))
+        session=session_for(now)
+        session.iloc[0]["market_close"]=now.replace(hour=13,minute=0)
+        self.page(html)
+        with patch.object(monitor,"NAV_ALLOW_UNVERIFIED_AGE",False), patch.object(
+            monitor,"get_price",return_value=(D("52.13"),now.replace(minute=47))
+        ) as get_price:
+            monitor.mnt_nav(self.state,now,session)
+        get_price.assert_called_once_with("MNT.TO")
+        message=self.send.call_args.args[0]
+        self.assertIn("MNT NAV DISCOUNT ALERT",message)
+        self.assertIn("<b>$55.13</b>",message)
+        self.assertIn("<b>-5.44%</b>",message)
+        self.assertIn("12:37:00 PM",message)
+        self.assertIn("Daily 12:30 PM",message)
+        self.assertIn("freshness reference",message)
+
+    def test_screenshot_exact_as_of_timestamp(self):
+        html = """
+        <table>
+         <tr><th></th><th>MNT ($CDN)</th><th>MNT.U ($US)</th></tr>
+         <tr><td>Last Traded Price</td><td><b>$62.07</b><br>Time of Last Trade<br>07/08/2026 09:50:00</td><td>N/A</td></tr>
+         <tr><td>iNAV</td><td><b>$62.80</b><br>as of 07/08/2026<br>10:06:58</td><td>N/A</td></tr>
+         <tr><td>Premium/Discount to iNAV</td><td>-1.16 %<br>as of 07/08/2026<br>10:06:58</td><td>N/A</td></tr>
+         <tr><td>Spot Gold Price</td><td>$6,065.14</td><td>$4,347.49</td></tr>
+        </table>
+        """
+        with patch.object(monitor,"MINT_INAV_DATE_ORDER","DMY"):
+            nav, stamp = monitor.extract_mnt_inav(html)
+            self.assertEqual(nav,D("62.80"))
+            now=datetime(2026,8,7,10,11,tzinfo=monitor.TIMEZONE)
+            self.assertEqual(stamp,now.replace(minute=6,second=58))
+            self.page(html)
+            with patch.object(monitor,"NAV_ALLOW_UNVERIFIED_AGE",False), patch.object(
+                monitor,"get_price",return_value=(D("62.07"),now.replace(minute=10))
+            ) as price:
+                pct=monitor.get_mnt_nav(now,session_for(now))[0]
+                self.assertEqual(pct.quantize(D("0.01")),D("-1.16"))
+            price.assert_called_once_with("MNT.TO")
+        with patch.object(monitor,"MINT_INAV_DATE_ORDER","MDY"):
+            self.assertEqual(monitor.extract_mnt_inav(html)[1].date().isoformat(),"2026-07-08")
+
+    def test_timestamp_without_whitespace_between_date_and_time(self):
+        with patch.object(monitor,"MINT_INAV_DATE_ORDER","DMY"):
+            stamp = monitor.mint_inav_timestamp("as of 07/08/202610:06:58")
+            self.assertEqual(stamp.isoformat(), "2026-08-07T10:06:58-04:00")
+
+    def test_ambiguous_old_date_never_reinterpreted_as_today(self):
+        with patch.object(monitor,"MINT_INAV_DATE_ORDER","DMY"):
+            self.page(mint_html(cad="$62.80<br>as of 07/08/2026<br>10:06:58",timestamp=None))
+            now=datetime(2026,7,8,10,11,tzinfo=monitor.TIMEZONE)
+            with self.assertRaisesRegex(ValueError,"another trading day"):
+                monitor.get_mnt_nav(now,session_for(now))
+
+    def test_inline_cell_na_rejected_even_with_timestamp(self):
+        for value in ("N/A","", "$0.00"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                monitor.extract_mnt_inav(mint_html(cad=value+"<br>Time of Last Trade 12/29/2026 12:00:00 PM", timestamp=None))
+
+    def test_inline_timestamp_over_90_minutes_rejected_even_with_allow_unverified(self):
+        self.page(mint_html(cad="$55.13<br>Time of Last Trade 12/29/2026 10:59:00 AM",timestamp=None))
+        with patch.object(monitor,"NAV_ALLOW_UNVERIFIED_AGE",True), self.assertRaisesRegex(ValueError,"older than 90"):
+            monitor.get_mnt_nav(DAY,self.session)
+
+    def test_reordered_header_missing_empty_corner(self):
+        html = mint_html(cad_first=False, timestamp=None).replace("<th></th>","")
+        self.assertEqual(monitor.extract_mnt_inav(html),(D("53.96"),None))
 
     def test_nav_invalid_values_do_not_fall_back_to_usd_or_daily_nav(self):
         for val in ("N/A", "", "0", "-1", "abc", "NaN", "Infinity", "53.96%", "53,9.6"):
@@ -213,12 +294,12 @@ class MonitorTests(unittest.TestCase):
 
     def test_nav_noon_report_even_normal_and_dedup(self):
         with patch.object(monitor,"get_mnt_nav",return_value=self.nav_value("1.00")):
-            monitor.mnt_nav(self.state,DAY.replace(hour=11,minute=59),self.session)
+            monitor.mnt_nav(self.state,DAY.replace(hour=12,minute=29),self.session)
             self.send.assert_not_called()
-            monitor.mnt_nav(self.state,DAY.replace(hour=12,minute=0),self.session)
+            monitor.mnt_nav(self.state,DAY.replace(hour=12,minute=30),self.session)
             monitor.mnt_nav(self.state,DAY,self.session)
         self.assertEqual(self.send.call_count,1)
-        self.assertIn("Daily 12:00 PM",self.send.call_args.args[0])
+        self.assertIn("Daily 12:30 PM",self.send.call_args.args[0])
         self.assertIn("<b>+1.00%</b>",self.send.call_args.args[0])
 
     def test_nav_noon_threshold_and_report_one_message(self):
@@ -227,7 +308,7 @@ class MonitorTests(unittest.TestCase):
             monitor.mnt_nav(self.state,DAY,self.session)
         self.assertEqual(self.send.call_count,1)
         self.assertIn("MNT NAV DISCOUNT ALERT",self.send.call_args.args[0])
-        self.assertIn("Daily 12:00 PM",self.send.call_args.args[0])
+        self.assertIn("Daily 12:30 PM",self.send.call_args.args[0])
         self.assertEqual(self.state["mnt_discount_alert_last_sent"],DAY.date().isoformat())
         self.assertEqual(self.state["mnt_nav_report_last_sent"],DAY.date().isoformat())
 
