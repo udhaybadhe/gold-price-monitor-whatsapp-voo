@@ -124,6 +124,8 @@ class MonitorTests(unittest.TestCase):
         message=self.send.call_args.args[0]
         self.assertIn("MNT NAV DISCOUNT ALERT",message)
         self.assertIn("<b>$55.13</b>",message)
+        self.assertIn("MNT Price:",message)
+        self.assertIn("iNAV:",message)
         self.assertIn("<b>-5.44%</b>",message)
         self.assertIn("iNAV row time: 12:37 PM ET",message)
         self.assertIn("Daily 12:00 PM",message)
@@ -335,6 +337,46 @@ class MonitorTests(unittest.TestCase):
             monitor.mnt_nav(self.state,DAY+timedelta(minutes=30),self.session)
         self.assertEqual(self.send.call_count,2)
         self.assertEqual(self.state["mnt_nav_report_last_sent"],DAY.date().isoformat())
+
+    def test_nav_noon_report_hides_prices_only_when_no_new_threshold_alert(self):
+        for value, state, shows_prices in (
+            ("1.00", {}, False),
+            ("5.00", {}, True),
+            ("-4.00", {}, True),
+            ("5.00", {"mnt_premium_alert_last_sent": DAY.date().isoformat()}, False),
+            ("-4.00", {"mnt_discount_alert_last_sent": DAY.date().isoformat()}, False),
+        ):
+            with self.subTest(value=value, state=state):
+                self.send.reset_mock()
+                with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value(value)):
+                    monitor.mnt_nav(state, DAY, self.session)
+                self.send.assert_called_once()
+                message = self.send.call_args.args[0]
+                if shows_prices:
+                    self.assertIn("MNT Price: <b>$", message)
+                    self.assertIn("iNAV: <b>$", message)
+                    self.assertIn("ALERT", message)
+                else:
+                    self.assertNotIn("MNT Price:", message)
+                    self.assertNotIn("iNAV:", message)
+                    self.assertIn("MNT NAV CHECK", message)
+                self.assertIn("Daily 12:00 PM", message)
+                self.assertIn("Status: <b>", message)
+                self.assertIn("MNT quote:", message)
+                self.assertIn("iNAV row time:", message)
+
+    def test_standalone_nav_alerts_retain_prices(self):
+        now = DAY.replace(hour=11, minute=0)
+        for value in ("5.00", "-4.00"):
+            with self.subTest(value=value):
+                self.send.reset_mock()
+                with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value(value, now)):
+                    monitor.mnt_nav({}, now, self.session)
+                self.send.assert_called_once()
+                message = self.send.call_args.args[0]
+                self.assertIn("MNT Price: <b>$", message)
+                self.assertIn("iNAV: <b>$", message)
+                self.assertNotIn("Daily 12:00 PM", message)
 
     def test_nav_skips_after_close(self):
         now = DAY.replace(hour=16, minute=0)
