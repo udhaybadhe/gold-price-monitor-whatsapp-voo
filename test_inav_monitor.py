@@ -123,9 +123,9 @@ class MonitorTests(unittest.TestCase):
         get_price.assert_called_once_with("MNT.TO")
         message=self.send.call_args.args[0]
         self.assertIn("MNT NAV DISCOUNT ALERT",message)
-        self.assertNotIn("<b>$55.13</b>",message)
-        self.assertNotIn("MNT Price:",message)
-        self.assertNotIn("iNAV:",message)
+        self.assertIn("<b>$55.13</b>",message)
+        self.assertIn("MNT Price:",message)
+        self.assertIn("iNAV:",message)
         self.assertIn("<b>-5.44%</b>",message)
         self.assertIn("iNAV row time: 12:37 PM ET",message)
         self.assertIn("Daily 12:00 PM",message)
@@ -212,7 +212,7 @@ class MonitorTests(unittest.TestCase):
         msg = self.send.call_args.args[0]
         self.assertIn("age unverified",msg)
         self.assertIn("<b>-3.39%</b>",msg)
-        self.assertNotIn("<b>$53.96</b>",msg)
+        self.assertIn("<b>$53.96</b>",msg)
 
     def test_nav_validating_mint_timestamp_90_minute_boundary(self):
         for age, accepted in [(15,True),(90,True),(91,False),(1440,False),(-2,False)]:
@@ -338,17 +338,28 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.send.call_count,2)
         self.assertEqual(self.state["mnt_nav_report_last_sent"],DAY.date().isoformat())
 
-    def test_nav_noon_report_hides_prices_for_normal_and_threshold_messages(self):
-        for value in ("1.00", "5.00", "-4.00"):
-            with self.subTest(value=value):
+    def test_nav_noon_report_hides_prices_only_when_no_new_threshold_alert(self):
+        for value, state, shows_prices in (
+            ("1.00", {}, False),
+            ("5.00", {}, True),
+            ("-4.00", {}, True),
+            ("5.00", {"mnt_premium_alert_last_sent": DAY.date().isoformat()}, False),
+            ("-4.00", {"mnt_discount_alert_last_sent": DAY.date().isoformat()}, False),
+        ):
+            with self.subTest(value=value, state=state):
                 self.send.reset_mock()
-                state = {}
                 with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value(value)):
                     monitor.mnt_nav(state, DAY, self.session)
                 self.send.assert_called_once()
                 message = self.send.call_args.args[0]
-                self.assertNotIn("MNT Price:", message)
-                self.assertNotIn("iNAV:", message)
+                if shows_prices:
+                    self.assertIn("MNT Price: <b>$", message)
+                    self.assertIn("iNAV: <b>$", message)
+                    self.assertIn("ALERT", message)
+                else:
+                    self.assertNotIn("MNT Price:", message)
+                    self.assertNotIn("iNAV:", message)
+                    self.assertIn("MNT NAV CHECK", message)
                 self.assertIn("Daily 12:00 PM", message)
                 self.assertIn("Status: <b>", message)
                 self.assertIn("MNT quote:", message)
