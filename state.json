@@ -1,5 +1,11 @@
 {
-    ",
+    "mnt_above": false,
+    "gold_alert_last_sent": "",
+    "vfv_report_last_sent": "",
+    "vfv_last_announced_peak": 0,
+    "vfv_fail_alert_sent": "2026-12-21 12:30",
+    "mnt_premium_alert_last_sent": "",
+    "mnt_discount_alert_last_sent": "2026-12-21",
     "mnt_nav_fail_alert_last_sent": "2026-12-22",
     "mnt_nav_report_last_sent": "2026-12-21",
     "holiday_alert_last_sent": "2026-12-25"
