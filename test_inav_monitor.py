@@ -1,6 +1,6 @@
 """Offline regression tests for monitor.py.
 
-Run: python -m unittest -v test_monitor
+Run: python -m unittest -v test_inav_monitor
 All network calls and Telegram sends are mocked. No real state.json is touched.
 """
 import json
@@ -523,10 +523,69 @@ class StateTests(unittest.TestCase):
                 self.assertIn("mnt_premium_alert_last_sent", monitor.load_state())
                 monitor.save_state({"gold_alert_last_sent":"2026-12-29"})
                 self.assertEqual(monitor.load_state(), {"gold_alert_last_sent":"2026-12-29"})
-                # Documents the current behavior: empty JSON is invalid.
                 path.write_text("")
-                with self.assertRaises(json.JSONDecodeError):
+                with self.assertRaisesRegex(RuntimeError, "Restore the last valid state"):
                     monitor.load_state()
+                self.assertEqual(path.read_text(), "")
+
+    def test_malformed_state_not_reset(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "state.json"
+            raw = '{"gold_alert_last_sent":'
+            path.write_text(raw)
+            with patch.object(monitor, "STATE_FILE", path):
+                with self.assertRaisesRegex(RuntimeError, "Cannot read valid state.json"):
+                    monitor.load_state()
+            self.assertEqual(path.read_text(), raw)
+
+    def test_invalid_state_fields_rejected(self):
+        for invalid in (
+            [],
+            None,
+            {"mnt_above": "false"},
+            {"vfv_last_announced_peak": -1},
+            {"vfv_last_announced_peak": float("nan")},
+            {"vfv_last_announced_peak": True},
+            {"gold_alert_last_sent": "2026-02-30"},
+            {"vfv_report_last_sent": "nonsense"},
+            {"mnt_nav_report_last_sent": None},
+        ):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(RuntimeError, "Invalid state.json field"):
+                    monitor.validate_state(invalid)
+
+    def test_legacy_and_current_state_fields_preserved(self):
+        state = {
+            "mnt_above": True,
+            "vfv_last_announced_peak": 100.25,
+            "vfv_report_last_sent": "2026-12-29 12:30",
+            "vfv_fail_alert_sent": "2026-12-28",
+            "gold_alert_last_sent": "",
+            "mnt_nav_report_last_sent": "2026-12-29",
+            "legacy_key": "keep"
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "state.json"
+            path.write_text(json.dumps(state))
+            with patch.object(monitor, "STATE_FILE", path):
+                self.assertEqual(monitor.load_state(), state)
+
+    def test_corrupt_state_stops_monitor_before_sending(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "state.json"
+            path.write_text("{")
+            with (
+                patch.object(monitor, "STATE_FILE", path),
+                patch.object(monitor, "datetime") as clock,
+                patch.object(monitor, "market_session", return_value=session_for(DAY)),
+                patch.object(monitor, "send_telegram") as send,
+                patch.dict(os.environ, {"TEST_MODE": "false"}),
+            ):
+                clock.now.return_value = DAY
+                with self.assertRaisesRegex(RuntimeError, "Restore the last valid state"):
+                    monitor.main()
+                send.assert_not_called()
+            self.assertEqual(path.read_text(), "{")
 
 
 if __name__ == "__main__":

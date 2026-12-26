@@ -1,0 +1,39 @@
+name: Unit Tests
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [master]
+    paths:
+      - '**.py'
+      - 'requirements.txt'
+      - 'state.json'
+      - '.github/workflows/**'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Validate state file
+        env:
+          TELEGRAM_BOT_TOKEN: offline-test
+          TELEGRAM_CHAT_ID: offline-test
+        run: |
+          test -f state.json
+          python -c "import monitor; monitor.load_state()"
+      - name: Run offline unit tests
+        run: python -m unittest -v test_inav_monitor

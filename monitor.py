@@ -1,6 +1,7 @@
 
 import os
 import json
+import math
 import re
 import requests
 import yfinance as yf
@@ -91,8 +92,17 @@ def send_telegram(message):
 def load_state():
 
     if STATE_FILE.exists():
-        with open(STATE_FILE, "r") as file:
-            return json.load(file)
+        try:
+            with open(STATE_FILE, "r", encoding="utf-8") as file:
+                state = json.load(file)
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError(
+                "Cannot read valid state.json. Restore the last valid state; "
+                "monitoring stopped to prevent duplicate alerts."
+            ) from exc
+
+        validate_state(state)
+        return state
 
     return {
         "mnt_above": False,
@@ -104,6 +114,64 @@ def load_state():
         "mnt_nav_report_last_sent": "",
         "mnt_nav_fail_alert_last_sent": ""
     }
+
+
+def validate_state(state):
+    """Fail safely on malformed state; preserve legacy and unknown keys."""
+    def invalid(field):
+        raise RuntimeError(
+            f"Invalid state.json field: {field}. Restore the last valid state; "
+            "monitoring stopped to prevent duplicate alerts."
+        )
+
+    if not isinstance(state, dict):
+        invalid("root (expected a JSON object)")
+
+    if "mnt_above" in state and not isinstance(state["mnt_above"], bool):
+        invalid("mnt_above")
+
+    if "vfv_last_announced_peak" in state:
+        peak = state["vfv_last_announced_peak"]
+        try:
+            valid_peak = (
+                type(peak) in (int, float)
+                and math.isfinite(peak)
+                and peak >= 0
+            )
+        except (OverflowError, TypeError):
+            valid_peak = False
+        if not valid_peak:
+            invalid("vfv_last_announced_peak")
+
+    daily_keys = (
+        "gold_alert_last_sent",
+        "mnt_premium_alert_last_sent",
+        "mnt_discount_alert_last_sent",
+        "mnt_nav_report_last_sent",
+        "mnt_nav_fail_alert_last_sent",
+        "holiday_alert_last_sent",
+    )
+    slot_keys = ("vfv_report_last_sent", "vfv_fail_alert_sent")
+
+    for key in daily_keys + slot_keys:
+        if key not in state:
+            continue
+        value = state[key]
+        if not isinstance(value, str):
+            invalid(key)
+        if value == "":
+            continue
+
+        # Accept date-only legacy values for report slots as well.
+        formats = ("%Y-%m-%d", "%Y-%m-%d %H:%M") if key in slot_keys else ("%Y-%m-%d",)
+        for fmt in formats:
+            try:
+                if datetime.strptime(value, fmt).strftime(fmt) == value:
+                    break
+            except ValueError:
+                continue
+        else:
+            invalid(key)
 
 
 def save_state(state):

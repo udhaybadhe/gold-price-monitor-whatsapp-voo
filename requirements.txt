@@ -1,3 +1,4 @@
-yfinance
-requests
-pandas_market_calendars
+yfinance==1.9.0
+requests==2.34.2
+pandas_market_calendars==5.7.3
+pandas==3.1.2
