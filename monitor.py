@@ -29,13 +29,13 @@ GOLD_SYMBOL_1 = "MNT.TO"
 GOLD_SYMBOL_2 = "ZGLD.TO"
 VFV_SYMBOL = "VFV.TO"
 
-REPORT_TIMES = ((10, 0), (12, 30))
+REPORT_TIMES = ((12, 0),)
 
 MAX_PRICE_AGE = 90
 MAX_TIME_DIFFERENCE = 90
 
 MNT_NAV_URL = "https://www.reserves.mint.ca/tsx_gold/investors/net-asset-value/"
-NAV_REPORT_TIME = (12, 30)
+NAV_REPORT_TIME = (12, 0)
 NAV_MAX_AGE = 90
 
 # The intraday table in the supplied screenshot appears to use DD/MM/YYYY.
@@ -699,14 +699,17 @@ def mnt_nav(state, now, session):
 
     if premium > Decimal("3"):
         label = "Premium"
+        status = "HIGH PREMIUM"
         if state.get(premium_key) != today:
             key = premium_key
     elif premium < Decimal("-3"):
         label = "Discount"
+        status = "HIGH DISCOUNT"
         if state.get(discount_key) != today:
             key = discount_key
     else:
         label = "Premium" if premium >= 0 else "Discount"
+        status = "NORMAL"
 
     if not noon_due and key is None:
         print("MNT NAV within range or daily threshold alert already sent.")
@@ -727,7 +730,8 @@ def mnt_nav(state, now, session):
     message += (
         f"MNT Price: <b>${price:.2f}</b> CAD\n"
         f"iNAV: <b>${nav:.2f}</b> CAD\n"
-        f"{label}: <b>{premium:+.2f}%</b>\n\n"
+        f"{label}: <b>{premium:+.2f}%</b>\n"
+        f"Status: <b>{status}</b>\n\n"
     )
 
     if nav_time is None:
@@ -843,7 +847,7 @@ def vfv_health(state, now, session):
         f"Down from peak: <b>{drawdown:.2f}%</b>",
         "",
         meter,
-        f"Status: {status}",
+        f"Status: <b>{status}</b>",
         f"Data: {quote_label}"
     ])
 
@@ -888,7 +892,7 @@ def gold_price_summary(now, session):
 
 # =====================================
 # DAILY TELEGRAM REPORT
-# 10 AM AND 12:30 PM
+# 12:00 PM
 # =====================================
 
 def report(state, now, session, gold_status):
@@ -942,7 +946,7 @@ def report(state, now, session, gold_status):
             #     )
 
             message += (
-                f"\n\nGold monitor: {gold_status}"
+                f"\n\nGold monitor: <b>{escape(gold_status)}</b>"
                 f"\nChecked: {now:%Y-%m-%d %I:%M %p} ET"
             )
 
@@ -960,7 +964,7 @@ def report(state, now, session, gold_status):
     #     )
 
     message += (
-        f"\n\nGold monitor: {gold_status}"
+        f"\n\nGold monitor: <b>{escape(gold_status)}</b>"
         f"\nChecked: {now:%Y-%m-%d %I:%M %p} ET"
     )
 
@@ -1055,7 +1059,7 @@ def main():
 
         errors.append("mnt_nav")
 
-    # VFV reports at 10 AM and 12:30 PM
+    # VFV report at 12:00 PM (retry on later runs if needed)
     try:
 
         report(

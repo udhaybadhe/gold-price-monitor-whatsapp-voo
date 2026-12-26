@@ -189,64 +189,58 @@ def main():
         patch.object(m, "save_state")
     ):
 
-        # 1. VFV morning report
-        sample_vfv(at(10, 0))
+        # 1. VFV daily report (no gold price summary)
+        sample_vfv(at(12, 0))
 
-        # 2. VFV afternoon report (no gold price summary)
-        sample_vfv(at(12, 30))
+        # 2. Daily NAV report
+        sample_nav(at(12, 0))
 
-        # 3. Daily NAV report
-        sample_nav(at(12, 30))
-
-        # 4. MNT above ZGLD
+        # 3. MNT above ZGLD
         sample_gold()
 
-        # 5. NAV premium above 3%
+        # 4. NAV premium above 3%
         sample_nav(at(11, 15), "65.00")
 
-        # 6. NAV discount below -3%
+        # 5. NAV discount below -3%
         sample_nav(at(11, 15), "60.00")
 
-        # 7. Combined premium + daily NAV
-        sample_nav(at(12, 30), "65.00")
+        # 6. Combined premium + daily NAV
+        sample_nav(at(12, 0), "65.00")
 
-        # 8. VFV mild decline
-        sample_vfv(at(10, 0), drawdown=6.25)
+        # 7. VFV mild decline
+        sample_vfv(at(12, 0), drawdown=6.25)
 
-        # 9. VFV significant decline
-        sample_vfv(at(10, 0), drawdown=12.50)
+        # 8. VFV significant decline
+        sample_vfv(at(12, 0), drawdown=12.50)
 
-        # 10. VFV major decline
-        sample_vfv(at(10, 0), drawdown=20.15)
+        # 9. VFV major decline
+        sample_vfv(at(12, 0), drawdown=20.15)
 
-        # 11. VFV new all-time high
-        sample_vfv(at(10, 0), new_high=True)
+        # 10. VFV new all-time high
+        sample_vfv(at(12, 0), new_high=True)
 
-        # 12. VFV morning unavailable
-        sample_vfv(at(10, 0), unavailable=True)
+        # 11. VFV daily report unavailable
+        sample_vfv(at(12, 0), unavailable=True)
 
-        # 13. VFV afternoon unavailable
-        sample_vfv(at(12, 30), unavailable=True)
+        # 12. VFV daily report with gold monitor unavailable
+        sample_vfv(at(12, 0), gold_unavailable=True)
 
-        # 14. VFV afternoon report with gold monitor unavailable
-        sample_vfv(at(12, 30), gold_unavailable=True)
-
-        # 15. iNAV is N/A
+        # 13. iNAV is N/A
         sample_nav(
-            at(12, 30),
+            at(12, 0),
             error="Mint CAD iNAV value is N/A or invalid"
         )
 
-        # 16. iNAV stale
+        # 14. iNAV stale
         sample_nav(
-            at(12, 30),
+            at(12, 0),
             error="Mint iNAV is older than 90 minutes"
         )
 
-        # 17. TSX holiday
+        # 15. TSX holiday
         sample_holiday()
 
-        # 18. Telegram connectivity test
+        # 16. Telegram connectivity test
         with patch.dict(
             os.environ,
             {"TEST_MODE": "true"}
@@ -254,7 +248,7 @@ def main():
 
             m.main()
 
-    print("All 18 notification samples sent.")
+    print("All 16 notification samples sent.")
 
 
 if __name__ == "__main__":

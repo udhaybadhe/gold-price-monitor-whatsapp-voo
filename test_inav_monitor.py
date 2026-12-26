@@ -126,7 +126,7 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("<b>$55.13</b>",message)
         self.assertIn("<b>-5.44%</b>",message)
         self.assertIn("iNAV row time: 12:37 PM ET",message)
-        self.assertIn("Daily 12:30 PM",message)
+        self.assertIn("Daily 12:00 PM",message)
 
     def test_screenshot_exact_as_of_timestamp(self):
         html = """
@@ -282,8 +282,10 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.send.call_count, 2)
         self.assertIn("<b>MNT NAV PREMIUM ALERT</b>", self.send.call_args_list[0].args[0])
         self.assertIn("<b>+3.01%</b>", self.send.call_args_list[0].args[0])
+        self.assertIn("Status: <b>HIGH PREMIUM</b>", self.send.call_args_list[0].args[0])
         self.assertIn("<b>MNT NAV DISCOUNT ALERT</b>", self.send.call_args_list[1].args[0])
         self.assertIn("<b>-3.01%</b>", self.send.call_args_list[1].args[0])
+        self.assertIn("Status: <b>HIGH DISCOUNT</b>", self.send.call_args_list[1].args[0])
 
     def test_nav_next_day_alerts_again(self):
         for now in (DAY, DAY + timedelta(days=1)):
@@ -293,13 +295,14 @@ class MonitorTests(unittest.TestCase):
 
     def test_nav_noon_report_even_normal_and_dedup(self):
         with patch.object(monitor,"get_mnt_nav",return_value=self.nav_value("1.00")):
-            monitor.mnt_nav(self.state,DAY.replace(hour=12,minute=29),self.session)
+            monitor.mnt_nav(self.state,DAY.replace(hour=11,minute=59),self.session)
             self.send.assert_not_called()
-            monitor.mnt_nav(self.state,DAY.replace(hour=12,minute=30),self.session)
+            monitor.mnt_nav(self.state,DAY.replace(hour=12,minute=0),self.session)
             monitor.mnt_nav(self.state,DAY,self.session)
         self.assertEqual(self.send.call_count,1)
-        self.assertIn("Daily 12:30 PM",self.send.call_args.args[0])
+        self.assertIn("Daily 12:00 PM",self.send.call_args.args[0])
         self.assertIn("<b>+1.00%</b>",self.send.call_args.args[0])
+        self.assertIn("Status: <b>NORMAL</b>",self.send.call_args.args[0])
 
     def test_nav_noon_threshold_and_report_one_message(self):
         with patch.object(monitor,"get_mnt_nav",return_value=self.nav_value("-3.39")):
@@ -307,7 +310,7 @@ class MonitorTests(unittest.TestCase):
             monitor.mnt_nav(self.state,DAY,self.session)
         self.assertEqual(self.send.call_count,1)
         self.assertIn("MNT NAV DISCOUNT ALERT",self.send.call_args.args[0])
-        self.assertIn("Daily 12:30 PM",self.send.call_args.args[0])
+        self.assertIn("Daily 12:00 PM",self.send.call_args.args[0])
         self.assertEqual(self.state["mnt_discount_alert_last_sent"],DAY.date().isoformat())
         self.assertEqual(self.state["mnt_nav_report_last_sent"],DAY.date().isoformat())
 
@@ -319,6 +322,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.send.call_count,1)
         self.assertIn("MNT NAV CHECK",self.send.call_args.args[0])
         self.assertIn("<b>+4.50%</b>",self.send.call_args.args[0])
+        self.assertIn("Status: <b>HIGH PREMIUM</b>",self.send.call_args.args[0])
 
     def test_nav_noon_failure_warning_once_then_recovers(self):
         with patch.object(monitor,"get_mnt_nav",side_effect=ValueError("unavailable")):
@@ -388,22 +392,21 @@ class MonitorTests(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             monitor.get_price("MNT.TO")
 
-    def test_report_morning_recovers_before_afternoon(self):
-        morning = DAY.replace(hour=10, minute=0)
+    def test_report_noon_recovers_on_later_run(self):
         with patch.object(monitor, "vfv_health", side_effect=[
             ValueError("unavailable"), ValueError("unavailable"), ("RECOVERED", None)
         ]):
-            monitor.report(self.state, morning, self.session, "Operational")
-            monitor.report(self.state, morning + timedelta(minutes=15), self.session, "Operational")
-            monitor.report(self.state, morning + timedelta(minutes=30), self.session, "Operational")
+            monitor.report(self.state, DAY.replace(minute=0), self.session, "Operational")
+            monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=15), self.session, "Operational")
+            monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=30), self.session, "Operational")
         self.assertEqual(self.send.call_count, 2)
-        self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 10:00")
+        self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 12:00")
 
     def test_report_delivery_failure_not_marked_sent(self):
         self.send.side_effect = RuntimeError("mock Telegram failure")
         with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)):
             with self.assertRaises(RuntimeError):
-                monitor.report(self.state, DAY.replace(hour=10, minute=0), self.session, "Operational")
+                monitor.report(self.state, DAY.replace(minute=0), self.session, "Operational")
         self.assertNotIn("vfv_report_last_sent", self.state)
         self.save.assert_not_called()
 
@@ -423,6 +426,7 @@ class MonitorTests(unittest.TestCase):
                 message, peak = monitor.vfv_health({}, DAY, self.session)
                 self.assertIn("CONGRATULATIONS!", message)
                 self.assertIn("<b>0.00%</b>", message)
+                self.assertIn("Status: <b>NORMAL</b>", message)
                 self.assertEqual(peak, 105.0)
                 message, peak = monitor.vfv_health({"vfv_last_announced_peak":105}, DAY, self.session)
                 self.assertNotIn("CONGRATULATIONS!", message)
@@ -434,40 +438,61 @@ class MonitorTests(unittest.TestCase):
         self.assertNotIn("ZGLD.TO", message)
         self.assertIn("Gold monitor:", message)
 
-    def test_vfv_before_morning_and_two_daily_reports(self):
-        with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)), patch.object(
+    def test_vfv_once_daily_at_or_after_noon(self):
+        with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)) as health, patch.object(
             monitor, "gold_price_summary"
         ) as summary:
-            monitor.report(self.state, DAY.replace(hour=9, minute=45), self.session, "Operational")
+            for hour, minute in ((9, 45), (10, 0), (10, 15), (11, 59)):
+                monitor.report(self.state, DAY.replace(hour=hour, minute=minute), self.session, "Operational")
             self.send.assert_not_called()
-            morning = DAY.replace(hour=10, minute=0)
-            monitor.report(self.state, morning, self.session, "Operational")
-            monitor.report(self.state, morning, self.session, "Operational")
+            health.assert_not_called()
+            monitor.report(self.state, DAY.replace(minute=0), self.session, "Operational")
+            monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=15), self.session, "Operational")
             self.assertEqual(self.send.call_count, 1)
-            monitor.report(self.state, DAY, self.session, "Operational")
-            monitor.report(self.state, DAY, self.session, "Operational")
+            self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 12:00")
+            # If the next day's noon run is missed, report on the next run.
+            tomorrow = DAY.replace(minute=0) + timedelta(days=1, minutes=15)
+            monitor.report(self.state, tomorrow, session_for(tomorrow), "Operational")
             self.assertEqual(self.send.call_count, 2)
             summary.assert_not_called()
         for call in self.send.call_args_list:
             self.assert_vfv_report_has_no_gold_prices(call.args[0])
             self.assertIn("VFV OK", call.args[0])
-        self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 12:30")
+            self.assertIn("Gold monitor: <b>Operational</b>", call.args[0])
+        self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-30 12:00")
 
-    def test_vfv_retry_both_slots_no_duplicate_warnings(self):
+    def test_vfv_legacy_morning_slot_does_not_block_noon_report(self):
+        self.state["vfv_report_last_sent"] = "2026-12-29 10:00"
+        self.state["vfv_fail_alert_sent"] = "2026-12-29 10:00"
+        with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)):
+            monitor.report(self.state, DAY.replace(minute=0), self.session, "Skipped - stale or unavailable quotes")
+        self.send.assert_called_once()
+        self.assertIn("Gold monitor: <b>Skipped - stale or unavailable quotes</b>", self.send.call_args.args[0])
+        self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 12:00")
+
+    def test_vfv_legacy_afternoon_slot_does_not_duplicate_report(self):
+        self.state["vfv_report_last_sent"] = "2026-12-29 12:30"
+        with patch.object(monitor, "vfv_health") as health:
+            monitor.report(self.state, DAY, self.session, "Operational")
+        health.assert_not_called()
+        self.send.assert_not_called()
+
+    def test_vfv_retry_single_slot_no_duplicate_warnings(self):
         with patch.object(monitor, "gold_price_summary") as summary:
             with patch.object(monitor, "vfv_health", side_effect=ValueError("unavailable")):
-                for now in (DAY.replace(hour=10, minute=0), DAY, DAY + timedelta(minutes=15)):
+                for now in (DAY.replace(hour=10, minute=0), DAY.replace(minute=0), DAY.replace(minute=0) + timedelta(minutes=15)):
                     monitor.report(self.state, now, self.session, "Operational")
-            self.assertEqual(self.send.call_count, 2)
+            self.assertEqual(self.send.call_count, 1)
+            self.assertEqual(self.state["vfv_fail_alert_sent"], "2026-12-29 12:00")
             self.assertNotIn("vfv_report_last_sent", self.state)
             for call in self.send.call_args_list:
                 self.assertIn("Will retry", call.args[0])
                 self.assert_vfv_report_has_no_gold_prices(call.args[0])
             with patch.object(monitor, "vfv_health", return_value=("RECOVERED", None)):
-                monitor.report(self.state, DAY + timedelta(minutes=30), self.session, "Operational")
-                monitor.report(self.state, DAY + timedelta(minutes=45), self.session, "Operational")
+                monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=30), self.session, "Operational")
+                monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=45), self.session, "Operational")
             summary.assert_not_called()
-        self.assertEqual(self.send.call_count, 3)
+        self.assertEqual(self.send.call_count, 2)
         self.assertIn("RECOVERED", self.send.call_args.args[0])
         self.assert_vfv_report_has_no_gold_prices(self.send.call_args.args[0])
 
