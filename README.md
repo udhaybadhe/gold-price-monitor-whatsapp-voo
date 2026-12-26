@@ -19,6 +19,15 @@ For intraday checks, the monitor accepts same-day quotes and verified iNAV times
 3. The Python monitor has an outer weekday window of 9:30 AM through 5:00 PM ET; the exchange calendar controls actual trading hours.
 4. Keep write access for the production workflow so it can commit updated `state.json`. The workflow serializes runs with a concurrency group. Test workflows use read-only repository permissions.
 
+## 30-day price history
+
+The production workflow records validated data once per run and saves two CSV files in the repository:
+
+- `mnt_zgld_history.csv`: date/time (ET), GitHub run ID and attempt, MNT and ZGLD prices in CAD, dollar difference, and both quote timestamps.
+- `mnt_inav_history.csv`: date/time (ET), run ID and attempt, MNT market price and CAD iNAV, signed premium/discount percentage, and both source timestamps.
+
+A valid observation is stored even if no threshold alert is due or a Telegram delivery fails. Invalid/unavailable pairs are not written; the other pair is still recorded if valid. Each run prunes entries older than the current ET date minus 29 days, including runs outside trading hours; no weekend or holiday data is invented. Repeated run ID/attempt replaces its existing row; a rerun with a new attempt is kept separately. These files are committed automatically with `state.json`. The rolling 30-day limit applies to the current CSV contents, not prior Git commits, which retain historical versions. No new Telegram price summaries are sent; regular reports retain their existing format and threshold alerts retain prices.
+
 ## Tests
 
 - Run offline regression tests locally with `python -m unittest -v test_inav_monitor` after installing `requirements.txt`. These tests mock market data, Telegram and state writes; no real credentials are needed.

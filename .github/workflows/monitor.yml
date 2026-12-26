@@ -40,18 +40,18 @@ jobs:
           TZ: America/Toronto
         run: python monitor.py
 
-      - name: Save monitoring state
+      - name: Save monitoring state and price history
         if: ${{ always() && steps.checkout.outcome == 'success' && steps.monitor.outcome != 'skipped' }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 
-          git add state.json
+          git add state.json mnt_zgld_history.csv mnt_inav_history.csv
 
           if ! git diff --cached --quiet; then
-            git commit -m 'Update monitor state'
+            git commit -m 'Update monitor state and price history'
             git pull --rebase
             git push
           else
-            echo "No state changes"
+            echo "No state or history changes"
           fi

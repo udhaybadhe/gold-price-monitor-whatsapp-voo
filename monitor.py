@@ -13,6 +13,7 @@ from decimal import Decimal
 from pathlib import Path
 from html.parser import HTMLParser
 from html import escape
+from price_history import RunPriceHistory
 
 
 # =====================================
@@ -298,7 +299,7 @@ def report_price(symbol, now, session):
 # GOLD CROSSOVER MONITOR
 # =====================================
 
-def gold(state, now, session):
+def gold(state, now, session, history=None):
 
     print("\nChecking MNT vs ZGLD...")
 
@@ -322,6 +323,9 @@ def gold(state, now, session):
     ):
         print("Gold quotes not synchronized.")
         return "Skipped - unsynchronized quotes"
+
+    if history is not None:
+        history.record_gold(mnt, zgld, mnt_time, zgld_time)
 
     difference = mnt - zgld
 
@@ -639,7 +643,7 @@ def get_mnt_nav(now, session, nav_data=None):
     return premium, price, nav, nav_time, quote_time
 
 
-def mnt_nav(state, now, session):
+def mnt_nav(state, now, session, history=None):
     print("Checking MNT price against Mint CAD iNAV...")
 
     market_open_time = session.iloc[0]["market_open"]
@@ -665,10 +669,10 @@ def mnt_nav(state, now, session):
             and state.get(noon_key, "") != today
     )
 
-    # Do not suppress the scheduled noon report even when both
-    # threshold alerts were already sent earlier in the session.
+    # History needs each validated observation, even after both alerts.
     if (
-            not noon_due
+            history is None
+            and not noon_due
             and state.get(premium_key) == today
             and state.get(discount_key) == today
     ):
@@ -694,6 +698,9 @@ def mnt_nav(state, now, session):
             save_state(state)
 
         return
+
+    if history is not None:
+        history.record_nav(premium, price, nav, nav_time, quote_time)
 
     key = None
 
@@ -1004,8 +1011,11 @@ def main():
 
         return
 
+    history = RunPriceHistory(now)
+
     if not market_open(now):
 
+        history.persist()
         print("Outside monitoring hours.")
         return
 
@@ -1033,6 +1043,7 @@ def main():
             state["holiday_alert_last_sent"] = today
             save_state(state)
 
+        history.persist()
         print("TSX holiday. Monitoring skipped.")
         return
 
@@ -1043,7 +1054,7 @@ def main():
     # Gold crossover runs every scheduled execution
     try:
 
-        gold_status = gold(state, now, session)
+        gold_status = gold(state, now, session, history=history)
 
     except Exception as exc:
 
@@ -1056,7 +1067,7 @@ def main():
     # MNT NAV monitoring runs independently every scheduled execution
     try:
 
-        mnt_nav(state, now, session)
+        mnt_nav(state, now, session, history=history)
 
     except Exception as exc:
 
@@ -1079,6 +1090,12 @@ def main():
         print(f"Report failed: {type(exc).__name__}")
 
         errors.append("report")
+
+    try:
+        history.persist()
+    except Exception as exc:
+        print(f"Price history failed: {type(exc).__name__}")
+        errors.append("price_history")
 
     if errors:
 
