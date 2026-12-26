@@ -3,6 +3,7 @@
 Run: python -m unittest -v test_inav_monitor
 All network calls and Telegram sends are mocked. No real state.json is touched.
 """
+import csv
 import json
 import os
 import tempfile
@@ -22,6 +23,7 @@ with patch.dict(os.environ, {
     import monitor
 
 import pandas as pd
+import price_history
 
 D = Decimal
 DAY = datetime(2026, 12, 29, 12, 30, tzinfo=monitor.TIMEZONE)
@@ -77,6 +79,9 @@ class MonitorTests(unittest.TestCase):
         self.session = session_for(DAY)
         self.send = self.enterContext(patch.object(monitor, "send_telegram"))
         self.save = self.enterContext(patch.object(monitor, "save_state"))
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(price_history, "GOLD_HISTORY_FILE", folder / "gold.csv"))
+        self.enterContext(patch.object(price_history, "NAV_HISTORY_FILE", folder / "nav.csv"))
         # Fail closed if any test accidentally tries to use a real network.
         self.enterContext(patch.object(monitor.requests, "post", side_effect=AssertionError("Real HTTP blocked")))
         self.fetch = self.enterContext(patch.object(monitor.requests, "get", side_effect=AssertionError("Real HTTP blocked")))
@@ -576,6 +581,65 @@ class MonitorTests(unittest.TestCase):
             monitor.main()
         self.assertIn("Running successfully!", self.send.call_args.args[0])
 
+    def test_running_monitor_records_both_valid_pairs_without_extra_messages(self):
+        now = DAY.replace(hour=11, minute=0)
+        with patch.object(monitor, "datetime") as clock, patch.object(
+            monitor, "market_session", return_value=self.session
+        ), patch.object(monitor, "load_state", return_value=self.state), patch.dict(
+            os.environ, {"TEST_MODE": "false", "GITHUB_RUN_ID": "1234", "GITHUB_RUN_ATTEMPT": "1"}
+        ), patch.object(monitor, "get_price", side_effect=[
+            (D("53.90"), now), (D("55.95"), now)
+        ]), patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("1.00", now)):
+            clock.now.return_value = now
+            monitor.main()
+        self.send.assert_not_called()
+        with price_history.GOLD_HISTORY_FILE.open(newline="") as file:
+            gold = list(csv.DictReader(file))
+        with price_history.NAV_HISTORY_FILE.open(newline="") as file:
+            nav = list(csv.DictReader(file))
+        self.assertEqual(len(gold), 1)
+        self.assertEqual(len(nav), 1)
+        self.assertEqual(gold[0]["run_id"], "1234")
+        self.assertEqual(gold[0]["mnt_price_cad"], "53.90")
+        self.assertEqual(gold[0]["zgld_price_cad"], "55.95")
+        self.assertEqual(gold[0]["difference_cad"], "-2.05")
+        self.assertEqual(nav[0]["premium_discount_pct"], "1.0000")
+        self.assertEqual(nav[0]["mnt_inav_cad"], "53.96")
+
+    def test_history_records_valid_nav_after_both_threshold_alerts_already_sent(self):
+        now = DAY.replace(hour=11, minute=0)
+        today = now.date().isoformat()
+        state = {"mnt_premium_alert_last_sent": today, "mnt_discount_alert_last_sent": today}
+        history = price_history.RunPriceHistory(now)
+        with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("5.00", now)) as fetch:
+            monitor.mnt_nav(state, now, self.session, history=history)
+        fetch.assert_called_once()
+        self.send.assert_not_called()
+        self.assertIsNotNone(history.nav_row)
+
+    def test_history_keeps_valid_quote_when_alert_delivery_fails(self):
+        history = price_history.RunPriceHistory(DAY)
+        self.send.side_effect = RuntimeError("mock failure")
+        with patch.object(monitor, "get_price", side_effect=[
+            (D("55.00"), DAY), (D("53.00"), DAY)
+        ]), self.assertRaises(RuntimeError):
+            monitor.gold(self.state, DAY, self.session, history=history)
+        with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("5.00")), self.assertRaises(RuntimeError):
+            monitor.mnt_nav(self.state, DAY, self.session, history=history)
+        history.persist()
+        self.assertIn("55.00", price_history.GOLD_HISTORY_FILE.read_text())
+        self.assertIn("5.0000", price_history.NAV_HISTORY_FILE.read_text())
+
+    def test_history_skips_invalid_pairs(self):
+        history = price_history.RunPriceHistory(DAY)
+        with patch.object(monitor, "get_price", side_effect=ValueError("stale")):
+            monitor.gold(self.state, DAY, self.session, history=history)
+        with patch.object(monitor, "get_mnt_nav", side_effect=ValueError("invalid")):
+            monitor.mnt_nav(self.state, DAY, self.session, history=history)
+        history.persist()
+        self.assertEqual(len(price_history.GOLD_HISTORY_FILE.read_text().splitlines()), 1)
+        self.assertEqual(len(price_history.NAV_HISTORY_FILE.read_text().splitlines()), 1)
+
     def test_independent_monitors_on_error(self):
         with patch.object(monitor, "datetime") as clock, patch.object(
             monitor, "market_session", return_value=self.session
@@ -590,6 +654,61 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(err.exception.code, 1)
         nav.assert_called_once()
         report.assert_called_once()
+
+
+class PriceHistoryTests(unittest.TestCase):
+    def setUp(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.gold_file = folder / "gold.csv"
+        self.nav_file = folder / "nav.csv"
+        self.enterContext(patch.object(price_history, "GOLD_HISTORY_FILE", self.gold_file))
+        self.enterContext(patch.object(price_history, "NAV_HISTORY_FILE", self.nav_file))
+
+    def rows(self, path):
+        with path.open(newline="") as file:
+            return list(csv.DictReader(file))
+
+    def record(self, now, run_id, attempt="1", mnt="53.90"):
+        with patch.dict(os.environ, {"GITHUB_RUN_ID": run_id, "GITHUB_RUN_ATTEMPT": attempt}):
+            history = price_history.RunPriceHistory(now)
+        history.record_gold(D(mnt), D("55.95"), now, now)
+        history.record_nav(D("-1.5"), D(mnt), D("54.72"), now, now)
+        history.persist()
+
+    def test_day_31_removes_oldest_calendar_day_in_both_files(self):
+        for i in range(30):
+            self.record(DAY + timedelta(days=i), str(i))
+        self.assertEqual(len(self.rows(self.gold_file)), 30)
+        self.assertEqual(len(self.rows(self.nav_file)), 30)
+        self.record(DAY + timedelta(days=30), "30")
+        for file in (self.gold_file, self.nav_file):
+            rows = self.rows(file)
+            self.assertEqual(len(rows), 30)
+            self.assertEqual(rows[0]["run_id"], "1")
+            self.assertEqual(rows[-1]["run_id"], "30")
+
+    def test_pruning_on_run_without_available_quotes(self):
+        self.record(DAY, "1")
+        price_history.RunPriceHistory(DAY + timedelta(days=30)).persist()
+        self.assertEqual(self.rows(self.gold_file), [])
+        self.assertEqual(self.rows(self.nav_file), [])
+
+    def test_same_run_replaces_row_and_new_attempt_is_retained(self):
+        self.record(DAY, "100", mnt="53.90")
+        self.record(DAY, "100", mnt="54.00")
+        self.record(DAY, "100", attempt="2", mnt="54.10")
+        for file in (self.gold_file, self.nav_file):
+            rows = self.rows(file)
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[0]["mnt_price_cad"], "54.00")
+            self.assertEqual(rows[1]["mnt_price_cad"], "54.10")
+
+    def test_corrupt_file_is_not_overwritten_and_other_still_saved(self):
+        self.gold_file.write_text("invalid header\\n")
+        with self.assertRaises(RuntimeError):
+            self.record(DAY, "1")
+        self.assertEqual(self.gold_file.read_text(), "invalid header\\n")
+        self.assertEqual(len(self.rows(self.nav_file)), 1)
 
 
 class StateTests(unittest.TestCase):
