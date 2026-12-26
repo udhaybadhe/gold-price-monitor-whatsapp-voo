@@ -5,7 +5,7 @@ A Python 3.12 monitor for the TSX that sends notifications through Telegram. Pri
 ## Alerts and reports
 
 - **MNT vs ZGLD:** one alert per trading day if MNT.TO is at least $0.01 above ZGLD.TO.
-- **MNT iNAV:** compares Yahoo Finance's CAD MNT quote against the Royal Canadian Mint's CAD intraday indicative NAV, not its closing NAV. A premium strictly above +3% or discount strictly below -3% triggers a separate alert, at most once per direction per trading day.
+- **MNT iNAV:** compares Yahoo Finance's CAD MNT quote against the Royal Canadian Mint's CAD intraday indicative NAV, not its closing NAV. A premium strictly above +3% or discount strictly below -2% triggers a separate alert, at most once per direction per trading day.
 - **Daily iNAV report:** the first successful check at or after 12:00 PM ET during the TSX session. The report shows a bold status based on the existing premium/discount thresholds. A new threshold alert at the same time is combined with the report. If unavailable, a warning is sent once and the monitor retries during the session.
 - **VFV health:** one daily report at the first successful check at or after 12:00 PM ET includes drawdown from its historical high and the gold monitor status (bold, like the VFV health status), but no MNT/ZGLD price summaries. Crossover and iNAV notifications remain separate. New all-time highs are included when detected in the VFV report. Unavailable VFV data prompts one warning per day and retries on subsequent monitoring runs.
 - Weekday TSX holidays generate one notification at or after 10 AM. There are no regular weekend notifications.

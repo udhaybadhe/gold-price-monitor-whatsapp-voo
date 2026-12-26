@@ -201,8 +201,8 @@ def main():
         # 4. NAV premium above 3%
         sample_nav(at(11, 15), "65.00")
 
-        # 5. NAV discount below -3%
-        sample_nav(at(11, 15), "60.00")
+        # 5. NAV discount below -2%
+        sample_nav(at(11, 15), "61.50")
 
         # 6. Combined premium + daily NAV
         sample_nav(at(12, 0), "65.00")

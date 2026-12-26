@@ -268,7 +268,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_nav_exact_boundaries_and_normal_range_before_noon(self):
         now = DAY.replace(hour=11, minute=0)
-        for value in ("3.00", "-3.00", "0.00", "2.99", "-2.99", "-2.01"):
+        for value in ("3.00", "-2.00", "0.00", "2.99", "-1.99", "-0.01"):
             with self.subTest(value=value):
                 with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value(value,now)):
                     monitor.mnt_nav(self.state, now, self.session)
@@ -276,7 +276,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_nav_premium_discount_independent_and_deduplicated(self):
         now = DAY.replace(hour=11,minute=0)
-        for value in ("3.01", "4.00", "-3.01", "-4.00"):
+        for value in ("3.01", "4.00", "-2.01", "-2.99", "-4.00"):
             with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value(value,now)):
                 monitor.mnt_nav(self.state, now, self.session)
         self.assertEqual(self.send.call_count, 2)
@@ -284,7 +284,7 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("<b>+3.01%</b>", self.send.call_args_list[0].args[0])
         self.assertIn("Status: <b>HIGH PREMIUM</b>", self.send.call_args_list[0].args[0])
         self.assertIn("<b>MNT NAV DISCOUNT ALERT</b>", self.send.call_args_list[1].args[0])
-        self.assertIn("<b>-3.01%</b>", self.send.call_args_list[1].args[0])
+        self.assertIn("<b>-2.01%</b>", self.send.call_args_list[1].args[0])
         self.assertIn("Status: <b>HIGH DISCOUNT</b>", self.send.call_args_list[1].args[0])
 
     def test_nav_next_day_alerts_again(self):
@@ -304,8 +304,16 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("<b>+1.00%</b>",self.send.call_args.args[0])
         self.assertIn("Status: <b>NORMAL</b>",self.send.call_args.args[0])
 
+    def test_nav_noon_exact_discount_boundary_is_normal(self):
+        with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("-2.00")):
+            monitor.mnt_nav(self.state, DAY, self.session)
+        self.send.assert_called_once()
+        self.assertIn("Status: <b>NORMAL</b>", self.send.call_args.args[0])
+        self.assertIn("Discount: <b>-2.00%</b>", self.send.call_args.args[0])
+        self.assertNotIn("mnt_discount_alert_last_sent", self.state)
+
     def test_nav_noon_threshold_and_report_one_message(self):
-        with patch.object(monitor,"get_mnt_nav",return_value=self.nav_value("-3.39")):
+        with patch.object(monitor,"get_mnt_nav",return_value=self.nav_value("-2.39")):
             monitor.mnt_nav(self.state,DAY,self.session)
             monitor.mnt_nav(self.state,DAY,self.session)
         self.assertEqual(self.send.call_count,1)

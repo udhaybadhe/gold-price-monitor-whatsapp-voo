@@ -702,7 +702,7 @@ def mnt_nav(state, now, session):
         status = "HIGH PREMIUM"
         if state.get(premium_key) != today:
             key = premium_key
-    elif premium < Decimal("-3"):
+    elif premium < Decimal("-2"):
         label = "Discount"
         status = "HIGH DISCOUNT"
         if state.get(discount_key) != today:
