@@ -742,8 +742,11 @@ def mnt_nav(state, now, session):
 
 def health_meter(drawdown):
 
-    if drawdown >= 15:
-        return "🔴🔴🔴🔴", "MAJOR DECLINE"
+    if drawdown >= 20:
+        return "🔴🔴🔴🔴", "SEVERE DECLINE"
+
+    elif drawdown >= 15:
+        return "🔴🔴🔴🟢", "MAJOR DECLINE"
 
     elif drawdown >= 10:
         return "🔴🔴🟢🟢", "SIGNIFICANT DECLINE"

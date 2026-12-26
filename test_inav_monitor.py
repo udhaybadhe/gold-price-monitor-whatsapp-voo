@@ -435,10 +435,20 @@ class MonitorTests(unittest.TestCase):
         self.save.assert_not_called()
 
     def test_vfv_meter_all_thresholds(self):
-        for decline, expected in [(0, "NORMAL"), (4.99, "NORMAL"), (5, "MILD DECLINE"),
-                                  (10, "SIGNIFICANT DECLINE"), (15, "MAJOR DECLINE"), (25, "MAJOR DECLINE")]:
+        for decline, expected_meter, expected_status in (
+            (0, "🟢🟢🟢🟢", "NORMAL"),
+            (4.99, "🟢🟢🟢🟢", "NORMAL"),
+            (5, "🔴🟢🟢🟢", "MILD DECLINE"),
+            (9.99, "🔴🟢🟢🟢", "MILD DECLINE"),
+            (10, "🔴🔴🟢🟢", "SIGNIFICANT DECLINE"),
+            (14.99, "🔴🔴🟢🟢", "SIGNIFICANT DECLINE"),
+            (15, "🔴🔴🔴🟢", "MAJOR DECLINE"),
+            (19.99, "🔴🔴🔴🟢", "MAJOR DECLINE"),
+            (20, "🔴🔴🔴🔴", "SEVERE DECLINE"),
+            (25, "🔴🔴🔴🔴", "SEVERE DECLINE"),
+        ):
             with self.subTest(decline=decline):
-                self.assertEqual(monitor.health_meter(decline)[1], expected)
+                self.assertEqual(monitor.health_meter(decline), (expected_meter, expected_status))
 
     def test_vfv_ath_and_drawdown(self):
         history = pd.DataFrame(

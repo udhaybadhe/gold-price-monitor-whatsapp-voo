@@ -12,6 +12,8 @@ A Python 3.12 monitor for the TSX that sends notifications through Telegram. Pri
 
 For intraday checks, the monitor accepts same-day quotes and verified iNAV timestamps at most 90 minutes old. MNT iNAV and price timestamps must be within 90 minutes of each other. The TSX calendar handles holidays and early closures; intraday alerts stop at market close.
 
+VFV drawdown meter: 🟢🟢🟢🟢 NORMAL (below 5%), 🔴🟢🟢🟢 MILD DECLINE (5% to below 10%), 🔴🔴🟢🟢 SIGNIFICANT DECLINE (10% to below 15%), 🔴🔴🔴🟢 MAJOR DECLINE (15% to below 20%), and 🔴🔴🔴🔴 SEVERE DECLINE (20% or more).
+
 ## Setup
 
 1. Configure GitHub Actions repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Never commit a real token or chat ID.
@@ -23,7 +25,7 @@ For intraday checks, the monitor accepts same-day quotes and verified iNAV times
 
 - Run offline regression tests locally with `python -m unittest -v test_inav_monitor` after installing `requirements.txt`. These tests mock market data, Telegram and state writes; no real credentials are needed.
 - **Unit Tests:** automatically runs state validation and the offline tests on pull requests and relevant pushes to master; it can also be dispatched manually.
-- **Test All Notifications:** manually sends 16 labeled sample messages using simulated data and the actual notification code; does not change state.
+- **Test All Notifications:** manually sends 17 labeled sample messages using simulated data and the actual notification code; does not change state.
 - **Test iNav Live:** manually sends one real-data diagnostic. Use during trading hours to verify live Mint and Yahoo Finance comparison. A holiday or unavailable-data diagnostic is not proof of a valid live comparison.
 - **Test Cron:** manually sends four Telegram connectivity messages at five-minute intervals.
 
