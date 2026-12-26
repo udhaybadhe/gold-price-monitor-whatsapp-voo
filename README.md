@@ -6,8 +6,8 @@ A Python 3.12 monitor for the TSX that sends notifications through Telegram. Pri
 
 - **MNT vs ZGLD:** one alert per trading day if MNT.TO is at least $0.01 above ZGLD.TO.
 - **MNT iNAV:** compares Yahoo Finance's CAD MNT quote against the Royal Canadian Mint's CAD intraday indicative NAV, not its closing NAV. A premium strictly above +3% or discount strictly below -3% triggers a separate alert, at most once per direction per trading day.
-- **Daily iNAV report:** the first successful check at or after 12:30 PM during the TSX session. A new threshold alert at the same time is combined with the report. If unavailable, a warning is sent once and the monitor retries during the session.
-- **VFV health:** scheduled reports at 10:00 AM and 12:30 PM include drawdown from its historical high. Neither report includes MNT/ZGLD price summaries; crossover and iNAV notifications remain separate. New all-time highs are included when detected. Unavailable VFV data prompts one warning per report slot and retries; the afternoon slot takes priority if the morning slot never recovers.
+- **Daily iNAV report:** the first successful check at or after 12:00 PM ET during the TSX session. The report shows a bold status based on the existing premium/discount thresholds. A new threshold alert at the same time is combined with the report. If unavailable, a warning is sent once and the monitor retries during the session.
+- **VFV health:** one daily report at the first successful check at or after 12:00 PM ET includes drawdown from its historical high and the gold monitor status (bold, like the VFV health status), but no MNT/ZGLD price summaries. Crossover and iNAV notifications remain separate. New all-time highs are included when detected in the VFV report. Unavailable VFV data prompts one warning per day and retries on subsequent monitoring runs.
 - Weekday TSX holidays generate one notification at or after 10 AM. There are no regular weekend notifications.
 
 For intraday checks, the monitor accepts same-day quotes and verified iNAV timestamps at most 90 minutes old. MNT iNAV and price timestamps must be within 90 minutes of each other. The TSX calendar handles holidays and early closures; intraday alerts stop at market close.
@@ -23,7 +23,7 @@ For intraday checks, the monitor accepts same-day quotes and verified iNAV times
 
 - Run offline regression tests locally with `python -m unittest -v test_inav_monitor` after installing `requirements.txt`. These tests mock market data, Telegram and state writes; no real credentials are needed.
 - **Unit Tests:** automatically runs state validation and the offline tests on pull requests and relevant pushes to master; it can also be dispatched manually.
-- **Test All Notifications:** manually sends 18 labeled sample messages using simulated data and the actual notification code; does not change state.
+- **Test All Notifications:** manually sends 16 labeled sample messages using simulated data and the actual notification code; does not change state.
 - **Test iNav Live:** manually sends one real-data diagnostic. Use during trading hours to verify live Mint and Yahoo Finance comparison. A holiday or unavailable-data diagnostic is not proof of a valid live comparison.
 - **Test Cron:** manually sends four Telegram connectivity messages at five-minute intervals.
 
