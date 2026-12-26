@@ -43,7 +43,8 @@ def sample_vfv(
     drawdown=4.26,
     new_high=False,
     unavailable=False,
-    gold_unavailable=False
+    gold_unavailable=False,
+    nav_status="Operational"
 ):
 
     current = 101 if new_high else 100 - drawdown
@@ -88,7 +89,7 @@ def sample_vfv(
             side_effect=fake_price
         ):
 
-            m.report({}, now, session, status)
+            m.report({}, now, session, status, nav_status)
 
 
 # =====================================
@@ -193,8 +194,8 @@ def main():
         # 1. VFV daily report (no gold price summary)
         sample_vfv(at(12, 0))
 
-        # 2. Daily NAV report
-        sample_nav(at(12, 0))
+        # 2. VFV daily report with MNT NAV unavailable
+        sample_vfv(at(12, 0), nav_status="Unavailable - Mint CAD iNAV value is N/A or invalid")
 
         # 3. MNT above ZGLD
         sample_gold()
@@ -205,7 +206,7 @@ def main():
         # 5. NAV discount below -3%
         sample_nav(at(11, 15), "60.00")
 
-        # 6. Combined premium + daily NAV
+        # 6. Premium alert at noon (same format as other threshold alerts)
         sample_nav(at(12, 0), "65.00")
 
         # 7. VFV mild decline
@@ -215,33 +216,36 @@ def main():
         sample_vfv(at(12, 0), drawdown=12.50)
 
         # 9. VFV major decline
+        sample_vfv(at(12, 0), drawdown=17.50)
+
+        # 10. VFV severe decline
         sample_vfv(at(12, 0), drawdown=20.15)
 
-        # 10. VFV new all-time high
+        # 11. VFV new all-time high
         sample_vfv(at(12, 0), new_high=True)
 
-        # 11. VFV daily report unavailable
+        # 12. VFV daily report unavailable
         sample_vfv(at(12, 0), unavailable=True)
 
-        # 12. VFV daily report with gold monitor unavailable
+        # 13. VFV daily report with gold monitor unavailable
         sample_vfv(at(12, 0), gold_unavailable=True)
 
-        # 13. iNAV is N/A
+        # 14. iNAV is N/A
         sample_nav(
             at(12, 0),
             error="Mint CAD iNAV value is N/A or invalid"
         )
 
-        # 14. iNAV stale
+        # 15. iNAV stale
         sample_nav(
             at(12, 0),
             error="Mint iNAV is older than 90 minutes"
         )
 
-        # 15. TSX holiday
+        # 16. TSX holiday
         sample_holiday()
 
-        # 16. Telegram connectivity test
+        # 17. Telegram connectivity test
         with patch.dict(
             os.environ,
             {"TEST_MODE": "true"}
@@ -249,7 +253,7 @@ def main():
 
             m.main()
 
-    print("All 16 notification samples sent.")
+    print("All 17 notification samples sent.")
 
 
 if __name__ == "__main__":

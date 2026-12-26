@@ -133,7 +133,7 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("iNAV:",message)
         self.assertIn("<b>-5.44%</b>",message)
         self.assertIn("iNAV row time: 12:37 PM ET",message)
-        self.assertIn("Daily 12:00 PM",message)
+        self.assertNotIn("Daily 12:00 PM",message)
 
     def test_screenshot_exact_as_of_timestamp(self):
         html = """
@@ -300,75 +300,57 @@ class MonitorTests(unittest.TestCase):
                 monitor.mnt_nav(self.state, now, session_for(now))
         self.assertEqual(self.send.call_count, 2)
 
-    def test_nav_noon_report_even_normal_and_dedup(self):
-        with patch.object(monitor,"get_mnt_nav",return_value=self.nav_value("1.00")):
-            monitor.mnt_nav(self.state,DAY.replace(hour=11,minute=59),self.session)
-            self.send.assert_not_called()
-            monitor.mnt_nav(self.state,DAY.replace(hour=12,minute=0),self.session)
-            monitor.mnt_nav(self.state,DAY,self.session)
-        self.assertEqual(self.send.call_count,1)
-        self.assertIn("Daily 12:00 PM",self.send.call_args.args[0])
-        self.assertIn("<b>+1.00%</b>",self.send.call_args.args[0])
-        self.assertIn("Status: <b>NORMAL</b>",self.send.call_args.args[0])
+    def test_nav_normal_no_separate_daily_report(self):
+        with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("1.00")):
+            for now in (DAY.replace(hour=11, minute=59), DAY.replace(minute=0), DAY):
+                self.assertEqual(monitor.mnt_nav(self.state, now, self.session), "Operational")
+        self.send.assert_not_called()
+        self.assertNotIn("mnt_nav_report_last_sent", self.state)
 
-    def test_nav_noon_threshold_and_report_one_message(self):
-        with patch.object(monitor,"get_mnt_nav",return_value=self.nav_value("-3.39")):
-            monitor.mnt_nav(self.state,DAY,self.session)
-            monitor.mnt_nav(self.state,DAY,self.session)
-        self.assertEqual(self.send.call_count,1)
-        self.assertIn("MNT NAV DISCOUNT ALERT",self.send.call_args.args[0])
-        self.assertIn("Daily 12:00 PM",self.send.call_args.args[0])
-        self.assertEqual(self.state["mnt_discount_alert_last_sent"],DAY.date().isoformat())
-        self.assertEqual(self.state["mnt_nav_report_last_sent"],DAY.date().isoformat())
-
-    def test_nav_noon_report_after_both_thresholds_sent(self):
-        today = DAY.date().isoformat()
-        state = {"mnt_premium_alert_last_sent":today,"mnt_discount_alert_last_sent":today}
-        with patch.object(monitor,"get_mnt_nav",return_value=self.nav_value("4.50")):
-            monitor.mnt_nav(state,DAY,self.session)
-        self.assertEqual(self.send.call_count,1)
-        self.assertIn("MNT NAV CHECK",self.send.call_args.args[0])
-        self.assertIn("<b>+4.50%</b>",self.send.call_args.args[0])
-        self.assertIn("Status: <b>HIGH PREMIUM</b>",self.send.call_args.args[0])
-
-    def test_nav_noon_failure_warning_once_then_recovers(self):
-        with patch.object(monitor,"get_mnt_nav",side_effect=ValueError("unavailable")):
-            monitor.mnt_nav(self.state,DAY,self.session)
-            monitor.mnt_nav(self.state,DAY+timedelta(minutes=15),self.session)
-        self.assertEqual(self.send.call_count,1)
-        self.assertIn("Will retry",self.send.call_args.args[0])
-        self.assertNotIn("mnt_nav_report_last_sent",self.state)
-        with patch.object(monitor,"get_mnt_nav",return_value=self.nav_value("1.00")):
-            monitor.mnt_nav(self.state,DAY+timedelta(minutes=30),self.session)
-        self.assertEqual(self.send.call_count,2)
-        self.assertEqual(self.state["mnt_nav_report_last_sent"],DAY.date().isoformat())
-
-    def test_nav_noon_report_hides_prices_only_when_no_new_threshold_alert(self):
-        for value, state, shows_prices in (
-            ("1.00", {}, False),
-            ("5.00", {}, True),
-            ("-4.00", {}, True),
-            ("5.00", {"mnt_premium_alert_last_sent": DAY.date().isoformat()}, False),
-            ("-4.00", {"mnt_discount_alert_last_sent": DAY.date().isoformat()}, False),
-        ):
-            with self.subTest(value=value, state=state):
+    def test_nav_threshold_alert_at_noon_retains_prices(self):
+        for value, alert in (("-4.50", "DISCOUNT"), ("5.00", "PREMIUM")):
+            with self.subTest(value=value):
                 self.send.reset_mock()
+                state = {}
                 with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value(value)):
+                    self.assertEqual(monitor.mnt_nav(state, DAY, self.session), "Operational")
                     monitor.mnt_nav(state, DAY, self.session)
                 self.send.assert_called_once()
                 message = self.send.call_args.args[0]
-                if shows_prices:
-                    self.assertIn("MNT Price: <b>$", message)
-                    self.assertIn("iNAV: <b>$", message)
-                    self.assertIn("ALERT", message)
-                else:
-                    self.assertNotIn("MNT Price:", message)
-                    self.assertNotIn("iNAV:", message)
-                    self.assertIn("MNT NAV CHECK", message)
-                self.assertIn("Daily 12:00 PM", message)
-                self.assertIn("Status: <b>", message)
-                self.assertIn("MNT quote:", message)
-                self.assertIn("iNAV row time:", message)
+                self.assertIn(f"MNT NAV {alert} ALERT", message)
+                self.assertIn("MNT Price: <b>$", message)
+                self.assertIn("iNAV: <b>$", message)
+                self.assertNotIn("Daily 12:00 PM", message)
+                self.assertNotIn("mnt_nav_report_last_sent", state)
+
+    def test_nav_health_still_checked_after_both_thresholds_sent(self):
+        today = DAY.date().isoformat()
+        state = {"mnt_premium_alert_last_sent": today, "mnt_discount_alert_last_sent": today}
+        with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("5.00")) as fetch:
+            self.assertEqual(monitor.mnt_nav(state, DAY, self.session), "Operational")
+        fetch.assert_called_once()
+        self.send.assert_not_called()
+
+    def test_nav_noon_failure_warning_once_then_recovers(self):
+        with patch.object(monitor, "get_mnt_nav", side_effect=ValueError("unavailable")):
+            self.assertIn("Unavailable", monitor.mnt_nav(self.state, DAY, self.session))
+            monitor.mnt_nav(self.state, DAY + timedelta(minutes=15), self.session)
+        self.assertEqual(self.send.call_count, 1)
+        self.assertIn("Will retry", self.send.call_args.args[0])
+        self.assertNotIn("Daily 12:00 PM", self.send.call_args.args[0])
+        with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("1.00")):
+            self.assertEqual(monitor.mnt_nav(self.state, DAY + timedelta(minutes=30), self.session), "Operational")
+        self.assertEqual(self.send.call_count, 1)
+        self.assertNotIn("mnt_nav_report_last_sent", self.state)
+
+    def test_nav_late_failure_after_success_still_warns_once(self):
+        with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("1.00")):
+            self.assertEqual(monitor.mnt_nav(self.state, DAY, self.session), "Operational")
+        with patch.object(monitor, "get_mnt_nav", side_effect=ValueError("stale")):
+            monitor.mnt_nav(self.state, DAY + timedelta(minutes=15), self.session)
+            monitor.mnt_nav(self.state, DAY + timedelta(minutes=30), self.session)
+        self.send.assert_called_once()
+        self.assertIn("Reason: stale", self.send.call_args.args[0])
 
     def test_standalone_nav_alerts_retain_prices(self):
         now = DAY.replace(hour=11, minute=0)
@@ -443,9 +425,9 @@ class MonitorTests(unittest.TestCase):
         with patch.object(monitor, "vfv_health", side_effect=[
             ValueError("unavailable"), ValueError("unavailable"), ("RECOVERED", None)
         ]):
-            monitor.report(self.state, DAY.replace(minute=0), self.session, "Operational")
-            monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=15), self.session, "Operational")
-            monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=30), self.session, "Operational")
+            monitor.report(self.state, DAY.replace(minute=0), self.session, "Operational", "Operational")
+            monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=15), self.session, "Operational", "Operational")
+            monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=30), self.session, "Operational", "Operational")
         self.assertEqual(self.send.call_count, 2)
         self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 12:00")
 
@@ -453,15 +435,25 @@ class MonitorTests(unittest.TestCase):
         self.send.side_effect = RuntimeError("mock Telegram failure")
         with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)):
             with self.assertRaises(RuntimeError):
-                monitor.report(self.state, DAY.replace(minute=0), self.session, "Operational")
+                monitor.report(self.state, DAY.replace(minute=0), self.session, "Operational", "Operational")
         self.assertNotIn("vfv_report_last_sent", self.state)
         self.save.assert_not_called()
 
     def test_vfv_meter_all_thresholds(self):
-        for decline, expected in [(0, "NORMAL"), (4.99, "NORMAL"), (5, "MILD DECLINE"),
-                                  (10, "SIGNIFICANT DECLINE"), (15, "MAJOR DECLINE"), (25, "MAJOR DECLINE")]:
+        for decline, expected_meter, expected_status in (
+            (0, "🟢🟢🟢🟢", "NORMAL"),
+            (4.99, "🟢🟢🟢🟢", "NORMAL"),
+            (5, "🔴🟢🟢🟢", "MILD DECLINE"),
+            (9.99, "🔴🟢🟢🟢", "MILD DECLINE"),
+            (10, "🔴🔴🟢🟢", "SIGNIFICANT DECLINE"),
+            (14.99, "🔴🔴🟢🟢", "SIGNIFICANT DECLINE"),
+            (15, "🔴🔴🔴🟢", "MAJOR DECLINE"),
+            (19.99, "🔴🔴🔴🟢", "MAJOR DECLINE"),
+            (20, "🔴🔴🔴🔴", "SEVERE DECLINE"),
+            (25, "🔴🔴🔴🔴", "SEVERE DECLINE"),
+        ):
             with self.subTest(decline=decline):
-                self.assertEqual(monitor.health_meter(decline)[1], expected)
+                self.assertEqual(monitor.health_meter(decline), (expected_meter, expected_status))
 
     def test_vfv_ath_and_drawdown(self):
         history = pd.DataFrame(
@@ -484,35 +476,43 @@ class MonitorTests(unittest.TestCase):
         self.assertNotIn("MNT.TO", message)
         self.assertNotIn("ZGLD.TO", message)
         self.assertIn("Gold monitor:", message)
+        self.assertIn("MNT NAV monitor:", message)
 
     def test_vfv_once_daily_at_or_after_noon(self):
         with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)) as health, patch.object(
             monitor, "gold_price_summary"
         ) as summary:
             for hour, minute in ((9, 45), (10, 0), (10, 15), (11, 59)):
-                monitor.report(self.state, DAY.replace(hour=hour, minute=minute), self.session, "Operational")
+                monitor.report(self.state, DAY.replace(hour=hour, minute=minute), self.session, "Operational", "Operational")
             self.send.assert_not_called()
             health.assert_not_called()
-            monitor.report(self.state, DAY.replace(minute=0), self.session, "Operational")
-            monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=15), self.session, "Operational")
+            monitor.report(self.state, DAY.replace(minute=0), self.session, "Operational", "Operational")
+            monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=15), self.session, "Operational", "Operational")
             self.assertEqual(self.send.call_count, 1)
             self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 12:00")
             # If the next day's noon run is missed, report on the next run.
             tomorrow = DAY.replace(minute=0) + timedelta(days=1, minutes=15)
-            monitor.report(self.state, tomorrow, session_for(tomorrow), "Operational")
+            monitor.report(self.state, tomorrow, session_for(tomorrow), "Operational", "Operational")
             self.assertEqual(self.send.call_count, 2)
             summary.assert_not_called()
         for call in self.send.call_args_list:
             self.assert_vfv_report_has_no_gold_prices(call.args[0])
             self.assertIn("VFV OK", call.args[0])
             self.assertIn("Gold monitor: <b>Operational</b>", call.args[0])
+            self.assertIn("MNT NAV monitor: <b>Operational</b>", call.args[0])
         self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-30 12:00")
+
+    def test_vfv_report_shows_unavailable_nav_health(self):
+        with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)):
+            monitor.report(self.state, DAY, self.session, "Operational", "Unavailable - stale")
+        self.send.assert_called_once()
+        self.assertIn("MNT NAV monitor: <b>Unavailable - stale</b>", self.send.call_args.args[0])
 
     def test_vfv_legacy_morning_slot_does_not_block_noon_report(self):
         self.state["vfv_report_last_sent"] = "2026-12-29 10:00"
         self.state["vfv_fail_alert_sent"] = "2026-12-29 10:00"
         with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)):
-            monitor.report(self.state, DAY.replace(minute=0), self.session, "Skipped - stale or unavailable quotes")
+            monitor.report(self.state, DAY.replace(minute=0), self.session, "Skipped - stale or unavailable quotes", "Operational")
         self.send.assert_called_once()
         self.assertIn("Gold monitor: <b>Skipped - stale or unavailable quotes</b>", self.send.call_args.args[0])
         self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 12:00")
@@ -520,7 +520,7 @@ class MonitorTests(unittest.TestCase):
     def test_vfv_legacy_afternoon_slot_does_not_duplicate_report(self):
         self.state["vfv_report_last_sent"] = "2026-12-29 12:30"
         with patch.object(monitor, "vfv_health") as health:
-            monitor.report(self.state, DAY, self.session, "Operational")
+            monitor.report(self.state, DAY, self.session, "Operational", "Operational")
         health.assert_not_called()
         self.send.assert_not_called()
 
@@ -528,7 +528,7 @@ class MonitorTests(unittest.TestCase):
         with patch.object(monitor, "gold_price_summary") as summary:
             with patch.object(monitor, "vfv_health", side_effect=ValueError("unavailable")):
                 for now in (DAY.replace(hour=10, minute=0), DAY.replace(minute=0), DAY.replace(minute=0) + timedelta(minutes=15)):
-                    monitor.report(self.state, now, self.session, "Operational")
+                    monitor.report(self.state, now, self.session, "Operational", "Operational")
             self.assertEqual(self.send.call_count, 1)
             self.assertEqual(self.state["vfv_fail_alert_sent"], "2026-12-29 12:00")
             self.assertNotIn("vfv_report_last_sent", self.state)
@@ -536,8 +536,8 @@ class MonitorTests(unittest.TestCase):
                 self.assertIn("Will retry", call.args[0])
                 self.assert_vfv_report_has_no_gold_prices(call.args[0])
             with patch.object(monitor, "vfv_health", return_value=("RECOVERED", None)):
-                monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=30), self.session, "Operational")
-                monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=45), self.session, "Operational")
+                monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=30), self.session, "Operational", "Operational")
+                monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=45), self.session, "Operational", "Operational")
             summary.assert_not_called()
         self.assertEqual(self.send.call_count, 2)
         self.assertIn("RECOVERED", self.send.call_args.args[0])
@@ -640,20 +640,72 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(len(price_history.GOLD_HISTORY_FILE.read_text().splitlines()), 1)
         self.assertEqual(len(price_history.NAV_HISTORY_FILE.read_text().splitlines()), 1)
 
+    def test_main_normal_noon_sends_only_one_combined_health_report(self):
+        with patch.object(monitor, "datetime") as clock, patch.object(
+            monitor, "market_session", return_value=self.session
+        ), patch.object(monitor, "load_state", return_value=self.state), patch.dict(
+            os.environ, {"TEST_MODE": "false"}
+        ), patch.object(monitor, "gold", return_value="Operational"), patch.object(
+            monitor, "get_mnt_nav", return_value=self.nav_value("1.00")
+        ), patch.object(monitor, "vfv_health", return_value=("VFV OK", None)):
+            clock.now.return_value = DAY
+            monitor.main()
+            monitor.main()
+        self.send.assert_called_once()
+        self.assertIn("VFV OK", self.send.call_args.args[0])
+        self.assertIn("MNT NAV monitor: <b>Operational</b>", self.send.call_args.args[0])
+        self.assertNotIn("Premium:", self.send.call_args.args[0])
+
+    def test_history_is_saved_on_every_valid_run_even_after_daily_report(self):
+        later = DAY + timedelta(minutes=15)
+        with patch.object(monitor, "datetime") as clock, patch.object(
+            monitor, "market_session", return_value=self.session
+        ), patch.object(monitor, "load_state", return_value=self.state), patch.dict(
+            os.environ, {"TEST_MODE": "false", "GITHUB_RUN_ATTEMPT": "1"}
+        ), patch.object(monitor, "get_price", side_effect=[
+            (D("53.90"), DAY), (D("55.95"), DAY),
+            (D("54.00"), later), (D("56.00"), later),
+        ]), patch.object(monitor, "get_mnt_nav", side_effect=[
+            self.nav_value("1.00", DAY), self.nav_value("1.50", later)
+        ]), patch.object(monitor, "vfv_health", return_value=("VFV OK", None)):
+            for now, run_id in ((DAY, "100"), (later, "101")):
+                clock.now.return_value = now
+                with patch.dict(os.environ, {"GITHUB_RUN_ID": run_id}):
+                    monitor.main()
+        self.send.assert_called_once()
+        for path in (price_history.GOLD_HISTORY_FILE, price_history.NAV_HISTORY_FILE):
+            with path.open(newline="") as file:
+                rows = list(csv.DictReader(file))
+            self.assertEqual([row["run_id"] for row in rows], ["100", "101"])
+
+    def test_main_nav_failure_is_visible_in_vfv_health_report(self):
+        with patch.object(monitor, "datetime") as clock, patch.object(
+            monitor, "market_session", return_value=self.session
+        ), patch.object(monitor, "load_state", return_value=self.state), patch.dict(
+            os.environ, {"TEST_MODE": "false"}
+        ), patch.object(monitor, "gold", return_value="Operational"), patch.object(
+            monitor, "mnt_nav", side_effect=RuntimeError("unexpected")
+        ), patch.object(monitor, "vfv_health", return_value=("VFV OK", None)):
+            clock.now.return_value = DAY
+            with self.assertRaises(SystemExit):
+                monitor.main()
+        self.send.assert_called_once()
+        self.assertIn("MNT NAV monitor: <b>Failed - check GitHub logs</b>", self.send.call_args.args[0])
+
     def test_independent_monitors_on_error(self):
         with patch.object(monitor, "datetime") as clock, patch.object(
             monitor, "market_session", return_value=self.session
         ), patch.object(monitor, "load_state", return_value=self.state), patch.dict(
             os.environ, {"TEST_MODE":"false"}
         ), patch.object(monitor, "gold", side_effect=RuntimeError("mock")), patch.object(
-            monitor, "mnt_nav"
+            monitor, "mnt_nav", return_value="Operational"
         ) as nav, patch.object(monitor, "report") as report:
             clock.now.return_value = DAY
             with self.assertRaises(SystemExit) as err:
                 monitor.main()
         self.assertEqual(err.exception.code, 1)
         nav.assert_called_once()
-        report.assert_called_once()
+        report.assert_called_once_with(self.state, DAY, self.session, "Failed - check GitHub logs", "Operational")
 
 
 class PriceHistoryTests(unittest.TestCase):

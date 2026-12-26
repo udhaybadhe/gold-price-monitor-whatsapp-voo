@@ -36,7 +36,7 @@ MAX_PRICE_AGE = 90
 MAX_TIME_DIFFERENCE = 90
 
 MNT_NAV_URL = "https://www.reserves.mint.ca/tsx_gold/investors/net-asset-value/"
-NAV_REPORT_TIME = (12, 0)
+NAV_FAILURE_ALERT_TIME = (12, 0)
 NAV_MAX_AGE = 90
 
 # The intraday table in the supplied screenshot appears to use DD/MM/YYYY.
@@ -651,44 +651,27 @@ def mnt_nav(state, now, session, history=None):
 
     if not market_open_time <= now < market_close_time:
         print("MNT NAV monitor: TSX session closed.")
-        return
+        return "Market closed"
 
     today = now.date().isoformat()
     premium_key = "mnt_premium_alert_last_sent"
     discount_key = "mnt_discount_alert_last_sent"
-    noon_key = "mnt_nav_report_last_sent"
     failure_key = "mnt_nav_fail_alert_last_sent"
 
-    report_label = now.replace(
-        hour=NAV_REPORT_TIME[0], minute=NAV_REPORT_TIME[1],
-        second=0, microsecond=0
-    ).strftime("%I:%M %p").lstrip("0")
-
-    noon_due = (
-            (now.hour, now.minute) >= NAV_REPORT_TIME
-            and state.get(noon_key, "") != today
-    )
-
-    # History needs each validated observation, even after both alerts.
-    if (
-            history is None
-            and not noon_due
-            and state.get(premium_key) == today
-            and state.get(discount_key) == today
-    ):
-        print("Both MNT NAV threshold alerts already sent today.")
-        return
-
+    # Continue checking even if both threshold alerts were sent already:
+    # the VFV report needs the actual health of this cycle's NAV check.
     try:
         premium, price, nav, nav_time, quote_time = get_mnt_nav(now, session)
 
     except ValueError as exc:
         print(f"MNT NAV monitor skipped: {exc}")
 
-        if noon_due and state.get(failure_key, "") != today:
+        if (
+            (now.hour, now.minute) >= NAV_FAILURE_ALERT_TIME
+            and state.get(failure_key, "") != today
+        ):
             send_telegram(
                 "⚠️ <b>MNT NAV CHECK</b>\n\n"
-                f"Daily {report_label} NAV report\n"
                 "MNT price or intraday iNAV unavailable.\n"
                 f"Reason: {escape(str(exc))}\n"
                 "Will retry on the next run.\n\n"
@@ -697,11 +680,15 @@ def mnt_nav(state, now, session, history=None):
             state[failure_key] = today
             save_state(state)
 
-        return
+        return f"Unavailable - {exc}"
 
     if history is not None:
         history.record_nav(premium, price, nav, nav_time, quote_time)
 
+    health_status = (
+        "Operational - iNAV age unverified"
+        if nav_time is None else "Operational"
+    )
     key = None
 
     if premium > Decimal("3"):
@@ -718,28 +705,20 @@ def mnt_nav(state, now, session, history=None):
         label = "Premium" if premium >= 0 else "Discount"
         status = "NORMAL"
 
-    if not noon_due and key is None:
+    if key is None:
         print("MNT NAV within range or daily threshold alert already sent.")
-        return
+        return health_status
 
     if key == premium_key:
         heading = "🚨 <b>MNT NAV PREMIUM ALERT</b>"
-    elif key == discount_key:
-        heading = "🟢 <b>MNT NAV DISCOUNT ALERT</b>"
     else:
-        heading = "📊 <b>MNT NAV CHECK</b>"
+        heading = "🟢 <b>MNT NAV DISCOUNT ALERT</b>"
 
     message = heading + "\n\n"
-
-    if noon_due:
-        message += f"Daily {report_label} NAV report\n\n"
-
-    # Keep prices on all threshold alerts, including combined noon alerts.
-    if key is not None:
-        message += (
-            f"MNT Price: <b>${price:.2f}</b> CAD\n"
-            f"iNAV: <b>${nav:.2f}</b> CAD\n"
-        )
+    message += (
+        f"MNT Price: <b>${price:.2f}</b> CAD\n"
+        f"iNAV: <b>${nav:.2f}</b> CAD\n"
+    )
 
     message += (
         f"{label}: <b>{premium:+.2f}%</b>\n"
@@ -758,15 +737,10 @@ def mnt_nav(state, now, session, history=None):
 
     send_telegram(message)
 
-    # A new threshold and the noon report share one message if both
-    # are due on the same scheduled run.
-    if key is not None:
-        state[key] = today
-    if noon_due:
-        state[noon_key] = today
-
+    state[key] = today
     save_state(state)
     print("MNT NAV notification sent successfully.")
+    return health_status
 
 
 # =====================================
@@ -775,8 +749,11 @@ def mnt_nav(state, now, session, history=None):
 
 def health_meter(drawdown):
 
-    if drawdown >= 15:
-        return "🔴🔴🔴🔴", "MAJOR DECLINE"
+    if drawdown >= 20:
+        return "🔴🔴🔴🔴", "SEVERE DECLINE"
+
+    elif drawdown >= 15:
+        return "🔴🔴🔴🟢", "MAJOR DECLINE"
 
     elif drawdown >= 10:
         return "🔴🔴🟢🟢", "SIGNIFICANT DECLINE"
@@ -907,7 +884,7 @@ def gold_price_summary(now, session):
 # 12:00 PM
 # =====================================
 
-def report(state, now, session, gold_status):
+def report(state, now, session, gold_status, mnt_nav_status):
 
     today = now.date().isoformat()
 
@@ -959,6 +936,7 @@ def report(state, now, session, gold_status):
 
             message += (
                 f"\n\nGold monitor: <b>{escape(gold_status)}</b>"
+                f"\nMNT NAV monitor: <b>{escape(mnt_nav_status)}</b>"
                 f"\nChecked: {now:%Y-%m-%d %I:%M %p} ET"
             )
 
@@ -977,6 +955,7 @@ def report(state, now, session, gold_status):
 
     message += (
         f"\n\nGold monitor: <b>{escape(gold_status)}</b>"
+        f"\nMNT NAV monitor: <b>{escape(mnt_nav_status)}</b>"
         f"\nChecked: {now:%Y-%m-%d %I:%M %p} ET"
     )
 
@@ -1067,10 +1046,11 @@ def main():
     # MNT NAV monitoring runs independently every scheduled execution
     try:
 
-        mnt_nav(state, now, session, history=history)
+        mnt_nav_status = mnt_nav(state, now, session, history=history)
 
     except Exception as exc:
 
+        mnt_nav_status = "Failed - check GitHub logs"
         print(f"MNT NAV monitor failed: {type(exc).__name__}")
 
         errors.append("mnt_nav")
@@ -1082,7 +1062,8 @@ def main():
             state,
             now,
             session,
-            gold_status
+            gold_status,
+            mnt_nav_status
         )
 
     except Exception as exc:
