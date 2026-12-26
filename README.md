@@ -1,18 +1,36 @@
-# Gold price monitor
+# Gold and VFV price monitor
 
-Checks MNT.TO and ZGLD.TO every 5 minutes, 9:30 AM to 5:00 PM Toronto time on TSX trading days. Sends a Telegram alert when MNT is at least CA$0.01 above ZGLD, and rearms when MNT falls to or below ZGLD. Also sends price updates and VOO closing messages.
+A Python 3.12 monitor for the TSX that sends notifications through Telegram. Prices are in CAD and all monitoring times use America/Toronto.
+
+## Alerts and reports
+
+- **MNT vs ZGLD:** one alert per trading day if MNT.TO is at least $0.01 above ZGLD.TO.
+- **MNT iNAV:** compares Yahoo Finance's CAD MNT quote against the Royal Canadian Mint's CAD intraday indicative NAV, not its closing NAV. A premium strictly above +3% or discount strictly below -3% triggers a separate alert, at most once per direction per trading day.
+- **Daily iNAV report:** the first successful check at or after 12:30 PM during the TSX session. A new threshold alert at the same time is combined with the report. If unavailable, a warning is sent once and the monitor retries during the session.
+- **VFV health:** scheduled reports at 10:00 AM and 12:30 PM include drawdown from its historical high; the afternoon report includes gold prices. New all-time highs are included when detected. Unavailable VFV data prompts one warning per report slot and retries; the afternoon slot takes priority if the morning slot never recovers.
+- Weekday TSX holidays generate one notification at or after 10 AM. There are no regular weekend notifications.
+
+For intraday checks, the monitor accepts same-day quotes and verified iNAV timestamps at most 90 minutes old. MNT iNAV and price timestamps must be within 90 minutes of each other. The TSX calendar handles holidays and early closures; intraday alerts stop at market close.
 
 ## Setup
-1. Create a private GitHub repository. Extract this ZIP and upload all files including the hidden `.github/workflows/monitor.yml` directory to the default branch. Git CLI is recommended to preserve hidden files.
-2. Follow the activation instructions at https://www.callmebot.com/blog/free-api-whatsapp-messages/ to authorize messages to your own WhatsApp number and obtain an API key. This is a third-party service, not an official WhatsApp API.
-3. GitHub repository Settings > Secrets and variables > Actions > New repository secret: add WHATSAPP_PHONE (international format, e.g. +14165550123) and WHATSAPP_API_KEY (your CallMeBot key).
-4. Ensure Actions are enabled and the workflow can write to the default branch (branch protection may prevent state commits).
-5. Test the gateway using the instructions on the CallMeBot site, then Actions > Gold Price Monitor > Run workflow during market hours. Inspect logs. The monitor only sends when the crossover condition is met.
 
-CallMeBot receives your phone number, API key and alert text. Its free service, activation availability and response format may change. The script expects a response containing “message queued”; queueing is not proof of delivery. Live integration has not been tested.
+1. Configure GitHub Actions repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Never commit a real token or chat ID.
+2. Set the external cron service to dispatch `.github/workflows/monitor.yml` on `master` every 15 minutes during the desired weekday monitoring window. The workflow uses `workflow_dispatch`, not GitHub's built-in schedule. Verify the cron service uses Toronto time, including daylight saving time.
+3. The Python monitor has an outer weekday window of 9:30 AM through 5:00 PM ET; the exchange calendar controls actual trading hours.
+4. Keep write access for the production workflow so it can commit updated `state.json`. The workflow serializes runs with a concurrency group. Test workflows use read-only repository permissions.
 
-## Limitations
-Free Yahoo Finance data may be delayed, missing, or rate limited. GitHub scheduling may be delayed or skipped. The weekday schedule includes holidays, but stale quotes are rejected. Outside-market jobs still consume some runner time. At 23 weekdays and 27 scheduled jobs/day, one minute per job is about 621 minutes; longer jobs increase usage. Check your account's free allowance and billing settings. A successful notification followed by a failed state commit can cause a duplicate. Crossovers between checks can be missed. No live integration test was performed.
+## Tests
 
-## VOO morning update
-The same workflow sends VinFast (NASDAQ: VOO) price in USD and percentage change versus previous close once per weekday, on the first successful check at or after 10 AM Toronto time. If data or delivery fails, it retries on subsequent market-hours runs. No extra secrets are needed. Preserve your existing state.json when upgrading to avoid resetting crossover state. The updated schedule runs at :00, :30 and :40; the first gold check is normally 9:40 AM. Holidays with stale quotes are skipped by the quote validation.
+- Run offline regression tests locally with `python -m unittest -v test_inav_monitor` after installing `requirements.txt`. These tests mock market data, Telegram and state writes; no real credentials are needed.
+- **Unit Tests:** automatically runs state validation and the offline tests on pull requests and relevant pushes to master; it can also be dispatched manually.
+- **Test All Notifications:** manually sends 18 labeled sample messages using simulated data and the actual notification code; does not change state.
+- **Test iNav Live:** manually sends one real-data diagnostic. Use during trading hours to verify live Mint and Yahoo Finance comparison. A holiday or unavailable-data diagnostic is not proof of a valid live comparison.
+- **Test Cron:** manually sends four Telegram connectivity messages at five-minute intervals.
+
+## State and reliability
+
+Preserve `state.json` when updating the code. State changes are written atomically and the workflow commits them to the repository. If the file contains malformed JSON or invalid recognized fields, monitoring fails safely without silently resetting alert history. Restore the last valid state from Git history before retrying.
+
+Market data and external scheduling may be delayed or unavailable. A run can miss a brief threshold crossing between checks; a Telegram send followed by a failed state commit can cause a duplicate on the next run. GitHub Actions logs and the external cron service's failure notifications help diagnose outages. The strict iNAV date order is configured from the observed Mint page format and should be revalidated if that page changes.
+
+Direct dependency versions in `requirements.txt` are pinned to those installed by the successful sample-notification workflow. They are not a complete transitive dependency lockfile.
