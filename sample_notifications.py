@@ -43,7 +43,8 @@ def sample_vfv(
     drawdown=4.26,
     new_high=False,
     unavailable=False,
-    gold_unavailable=False
+    gold_unavailable=False,
+    nav_status="Operational"
 ):
 
     current = 101 if new_high else 100 - drawdown
@@ -88,7 +89,7 @@ def sample_vfv(
             side_effect=fake_price
         ):
 
-            m.report({}, now, session, status)
+            m.report({}, now, session, status, nav_status)
 
 
 # =====================================
@@ -192,8 +193,8 @@ def main():
         # 1. VFV daily report (no gold price summary)
         sample_vfv(at(12, 0))
 
-        # 2. Daily NAV report
-        sample_nav(at(12, 0))
+        # 2. VFV daily report with MNT NAV unavailable
+        sample_vfv(at(12, 0), nav_status="Unavailable - Mint CAD iNAV value is N/A or invalid")
 
         # 3. MNT above ZGLD
         sample_gold()
@@ -204,7 +205,7 @@ def main():
         # 5. NAV discount below -3%
         sample_nav(at(11, 15), "60.00")
 
-        # 6. Combined premium + daily NAV
+        # 6. Premium alert at noon (same format as other threshold alerts)
         sample_nav(at(12, 0), "65.00")
 
         # 7. VFV mild decline
