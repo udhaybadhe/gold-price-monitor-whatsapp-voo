@@ -726,10 +726,13 @@ def mnt_nav(state, now, session):
 
     if noon_due:
         message += f"Daily {report_label} NAV report\n\n"
+    else:
+        message += (
+            f"MNT Price: <b>${price:.2f}</b> CAD\n"
+            f"iNAV: <b>${nav:.2f}</b> CAD\n"
+        )
 
     message += (
-        f"MNT Price: <b>${price:.2f}</b> CAD\n"
-        f"iNAV: <b>${nav:.2f}</b> CAD\n"
         f"{label}: <b>{premium:+.2f}%</b>\n"
         f"Status: <b>{status}</b>\n\n"
     )
