@@ -935,10 +935,11 @@ def report(state, now, session, gold_status):
                 "Will retry on the next run."
             )
 
-            if hour == 12:
-                message += "\n" + gold_price_summary(
-                    now, session
-                )
+            # Afternoon gold prices disabled; keep crossover and iNAV alerts.
+            # if hour == 12:
+            #     message += "\n" + gold_price_summary(
+            #         now, session
+            #     )
 
             message += (
                 f"\n\nGold monitor: {gold_status}"
@@ -952,12 +953,11 @@ def report(state, now, session, gold_status):
 
         return
 
-    # Gold prices only at 12:30 PM
-    if hour == 12:
-
-        message += "\n" + gold_price_summary(
-            now, session
-        )
+    # Afternoon gold prices disabled; uncomment to restore the summary.
+    # if hour == 12:
+    #     message += "\n" + gold_price_summary(
+    #         now, session
+    #     )
 
     message += (
         f"\n\nGold monitor: {gold_status}"

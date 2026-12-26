@@ -428,38 +428,48 @@ class MonitorTests(unittest.TestCase):
                 self.assertNotIn("CONGRATULATIONS!", message)
                 self.assertIsNone(peak)
 
+    def assert_vfv_report_has_no_gold_prices(self, message):
+        self.assertNotIn("GOLD ETF PRICES", message)
+        self.assertNotIn("MNT.TO", message)
+        self.assertNotIn("ZGLD.TO", message)
+        self.assertIn("Gold monitor:", message)
+
     def test_vfv_before_morning_and_two_daily_reports(self):
         with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)), patch.object(
-            monitor, "gold_price_summary", return_value="AFTERNOON GOLD"
-        ):
+            monitor, "gold_price_summary"
+        ) as summary:
             monitor.report(self.state, DAY.replace(hour=9, minute=45), self.session, "Operational")
             self.send.assert_not_called()
             morning = DAY.replace(hour=10, minute=0)
             monitor.report(self.state, morning, self.session, "Operational")
             monitor.report(self.state, morning, self.session, "Operational")
             self.assertEqual(self.send.call_count, 1)
-            self.assertNotIn("AFTERNOON GOLD", self.send.call_args.args[0])
             monitor.report(self.state, DAY, self.session, "Operational")
             monitor.report(self.state, DAY, self.session, "Operational")
             self.assertEqual(self.send.call_count, 2)
-            self.assertIn("AFTERNOON GOLD", self.send.call_args.args[0])
+            summary.assert_not_called()
+        for call in self.send.call_args_list:
+            self.assert_vfv_report_has_no_gold_prices(call.args[0])
+            self.assertIn("VFV OK", call.args[0])
+        self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 12:30")
 
     def test_vfv_retry_both_slots_no_duplicate_warnings(self):
-        with patch.object(monitor, "vfv_health", side_effect=ValueError("unavailable")):
-            with patch.object(monitor, "gold_price_summary", return_value="GOLD"):
+        with patch.object(monitor, "gold_price_summary") as summary:
+            with patch.object(monitor, "vfv_health", side_effect=ValueError("unavailable")):
                 for now in (DAY.replace(hour=10, minute=0), DAY, DAY + timedelta(minutes=15)):
                     monitor.report(self.state, now, self.session, "Operational")
-        self.assertEqual(self.send.call_count, 2)
-        self.assertNotIn("vfv_report_last_sent", self.state)
-        self.assertIn("Will retry", self.send.call_args.args[0])
-        self.assertIn("GOLD", self.send.call_args.args[0])
-        with patch.object(monitor, "vfv_health", return_value=("RECOVERED", None)), patch.object(
-            monitor, "gold_price_summary", return_value="GOLD"
-        ):
-            monitor.report(self.state, DAY + timedelta(minutes=30), self.session, "Operational")
-            monitor.report(self.state, DAY + timedelta(minutes=45), self.session, "Operational")
+            self.assertEqual(self.send.call_count, 2)
+            self.assertNotIn("vfv_report_last_sent", self.state)
+            for call in self.send.call_args_list:
+                self.assertIn("Will retry", call.args[0])
+                self.assert_vfv_report_has_no_gold_prices(call.args[0])
+            with patch.object(monitor, "vfv_health", return_value=("RECOVERED", None)):
+                monitor.report(self.state, DAY + timedelta(minutes=30), self.session, "Operational")
+                monitor.report(self.state, DAY + timedelta(minutes=45), self.session, "Operational")
+            summary.assert_not_called()
         self.assertEqual(self.send.call_count, 3)
         self.assertIn("RECOVERED", self.send.call_args.args[0])
+        self.assert_vfv_report_has_no_gold_prices(self.send.call_args.args[0])
 
     def test_gold_summary_handles_one_or_both_missing(self):
         with patch.object(monitor, "report_price", side_effect=[ValueError("stale"), (D("55.78"), "12:30 PM ET")]):

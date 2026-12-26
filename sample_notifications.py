@@ -71,14 +71,7 @@ def sample_vfv(
         if symbol == m.VFV_SYMBOL:
             return Decimal(str(current)), label
 
-        if symbol == m.GOLD_SYMBOL_1:
-
-            if gold_unavailable:
-                raise ValueError("Price unavailable")
-
-            return Decimal("62.07"), label
-
-        return Decimal("65.78"), label
+        raise AssertionError(f"Unexpected price request in VFV report: {symbol}")
 
     status = (
         "Skipped - stale or unavailable quotes"
@@ -199,7 +192,7 @@ def main():
         # 1. VFV morning report
         sample_vfv(at(10, 0))
 
-        # 2. VFV afternoon + gold prices
+        # 2. VFV afternoon report (no gold price summary)
         sample_vfv(at(12, 30))
 
         # 3. Daily NAV report
@@ -235,7 +228,7 @@ def main():
         # 13. VFV afternoon unavailable
         sample_vfv(at(12, 30), unavailable=True)
 
-        # 14. Gold price unavailable
+        # 14. VFV afternoon report with gold monitor unavailable
         sample_vfv(at(12, 30), gold_unavailable=True)
 
         # 15. iNAV is N/A
