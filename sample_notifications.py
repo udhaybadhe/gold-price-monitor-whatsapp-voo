@@ -187,7 +187,8 @@ def main():
             m, "send_telegram",
             side_effect=send_sample
         ),
-        patch.object(m, "save_state")
+        patch.object(m, "save_state"),
+        patch.object(m.RunPriceHistory, "persist")
     ):
 
         # 1. VFV daily report (no gold price summary)

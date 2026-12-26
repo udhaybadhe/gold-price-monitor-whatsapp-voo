@@ -7,7 +7,7 @@ A Python 3.12 monitor for the TSX that sends notifications through Telegram. Pri
 - **MNT vs ZGLD:** one alert per trading day if MNT.TO is at least $0.01 above ZGLD.TO.
 - **MNT iNAV:** compares Yahoo Finance's CAD MNT quote against the Royal Canadian Mint's CAD intraday indicative NAV, not its closing NAV. A premium strictly above +3% or discount strictly below -3% triggers a separate alert, at most once per direction per trading day.
 - **MNT iNAV health:** the monitor checks the data every scheduled run during the TSX session and reports its current health inside the daily VFV message (no separate daily iNAV report or routine premium/discount percentage). Standalone threshold alerts keep both prices and timestamps. If data is unavailable, a warning is sent once per trading day at or after noon, including failures after an earlier successful check. Monitoring retries throughout the session.
-- **VFV health:** one daily report at the first successful check at or after 12:00 PM ET includes drawdown from its historical high and the gold monitor status (bold, like the VFV health status), but no MNT/ZGLD price summaries. Crossover and iNAV notifications remain separate. New all-time highs are included when detected in the VFV report. Unavailable VFV data prompts one warning per day and retries on subsequent monitoring runs.
+- **VFV health:** one daily report at the first successful check at or after 12:00 PM ET includes drawdown from its historical high and the gold monitor status (bold, like the VFV health status), but no MNT/ZGLD price summaries. Crossover and iNAV threshold alerts remain separate. New all-time highs are included when detected in the VFV report. Unavailable VFV data prompts one warning per day and retries on subsequent monitoring runs.
 - Weekday TSX holidays generate one notification at or after 10 AM. There are no regular weekend notifications.
 
 For intraday checks, the monitor accepts same-day quotes and verified iNAV timestamps at most 90 minutes old. MNT iNAV and price timestamps must be within 90 minutes of each other. The TSX calendar handles holidays and early closures; intraday alerts stop at market close.
@@ -20,6 +20,15 @@ VFV drawdown meter: 🟢🟢🟢🟢 NORMAL (below 5%), 🔴🟢🟢🟢 MILD DE
 2. Set the external cron service to dispatch `.github/workflows/monitor.yml` on `master` every 15 minutes during the desired weekday monitoring window. The workflow uses `workflow_dispatch`, not GitHub's built-in schedule. Verify the cron service uses Toronto time, including daylight saving time.
 3. The Python monitor has an outer weekday window of 9:30 AM through 5:00 PM ET; the exchange calendar controls actual trading hours.
 4. Keep write access for the production workflow so it can commit updated `state.json`. The workflow serializes runs with a concurrency group. Test workflows use read-only repository permissions.
+
+## 30-day price history
+
+The production workflow records validated data once per run and saves two CSV files in the repository:
+
+- `mnt_zgld_history.csv`: date/time (ET), GitHub run ID and attempt, MNT and ZGLD prices in CAD, dollar difference, and both quote timestamps.
+- `mnt_inav_history.csv`: date/time (ET), run ID and attempt, MNT market price and CAD iNAV, signed premium/discount percentage, and both source timestamps.
+
+A valid observation is stored even if no threshold alert is due or a Telegram delivery fails. Invalid/unavailable pairs are not written; the other pair is still recorded if valid. Each run prunes entries older than the current ET date minus 29 days, including runs outside trading hours; no weekend or holiday data is invented. Repeated run ID/attempt replaces its existing row; a rerun with a new attempt is kept separately. These files are committed automatically with `state.json`. The rolling 30-day limit applies to the current CSV contents, not prior Git commits, which retain historical versions. No new Telegram price summaries are sent; the daily VFV report shows both monitor health statuses, and threshold alerts retain prices.
 
 ## Tests
 
