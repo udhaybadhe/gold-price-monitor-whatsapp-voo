@@ -268,7 +268,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_nav_exact_boundaries_and_normal_range_before_noon(self):
         now = DAY.replace(hour=11, minute=0)
-        for value in ("3.00", "-3.00", "0.00", "2.99", "-2.99", "-2.01"):
+        for value in ("4.00", "-3.00", "0.00", "3.99", "3.01", "-2.99", "-2.01"):
             with self.subTest(value=value):
                 with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value(value,now)):
                     monitor.mnt_nav(self.state, now, self.session)
@@ -276,12 +276,12 @@ class MonitorTests(unittest.TestCase):
 
     def test_nav_premium_discount_independent_and_deduplicated(self):
         now = DAY.replace(hour=11,minute=0)
-        for value in ("3.01", "4.00", "-3.01", "-4.00"):
+        for value in ("4.01", "5.00", "-3.01", "-4.00"):
             with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value(value,now)):
                 monitor.mnt_nav(self.state, now, self.session)
         self.assertEqual(self.send.call_count, 2)
         self.assertIn("<b>MNT NAV PREMIUM ALERT</b>", self.send.call_args_list[0].args[0])
-        self.assertIn("<b>+3.01%</b>", self.send.call_args_list[0].args[0])
+        self.assertIn("<b>+4.01%</b>", self.send.call_args_list[0].args[0])
         self.assertIn("Status: <b>HIGH PREMIUM</b>", self.send.call_args_list[0].args[0])
         self.assertIn("<b>MNT NAV DISCOUNT ALERT</b>", self.send.call_args_list[1].args[0])
         self.assertIn("<b>-3.01%</b>", self.send.call_args_list[1].args[0])
@@ -289,7 +289,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_nav_next_day_alerts_again(self):
         for now in (DAY, DAY + timedelta(days=1)):
-            with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("3.45", now)):
+            with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("4.45", now)):
                 monitor.mnt_nav(self.state, now, session_for(now))
         self.assertEqual(self.send.call_count, 2)
 
@@ -303,6 +303,14 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("Daily 12:00 PM",self.send.call_args.args[0])
         self.assertIn("<b>+1.00%</b>",self.send.call_args.args[0])
         self.assertIn("Status: <b>NORMAL</b>",self.send.call_args.args[0])
+
+    def test_nav_noon_exact_premium_boundary_is_normal(self):
+        with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("4.00")):
+            monitor.mnt_nav(self.state, DAY, self.session)
+        self.send.assert_called_once()
+        self.assertIn("Status: <b>NORMAL</b>", self.send.call_args.args[0])
+        self.assertIn("Premium: <b>+4.00%</b>", self.send.call_args.args[0])
+        self.assertNotIn("mnt_premium_alert_last_sent", self.state)
 
     def test_nav_noon_threshold_and_report_one_message(self):
         with patch.object(monitor,"get_mnt_nav",return_value=self.nav_value("-3.39")):
@@ -344,7 +352,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_nav_delivery_failure_does_not_mark_alert(self):
         self.send.side_effect = RuntimeError("mock Telegram failure")
-        with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("3.45")):
+        with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("4.45")):
             with self.assertRaises(RuntimeError):
                 monitor.mnt_nav(self.state, DAY, self.session)
         self.assertNotIn("mnt_premium_alert_last_sent", self.state)
