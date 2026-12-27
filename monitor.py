@@ -345,7 +345,13 @@ def gold(state, now, session, history=None):
     print(f"ZGLD: ${zgld:.2f}")
     print(f"Difference: ${difference:+.2f}")
 
-    if is_above and last_sent != today:
+    alerts_enabled = os.getenv("GOLD_CROSSOVER_ALERT_ENABLED", "true").strip().lower() == "true"
+
+    if not alerts_enabled:
+
+        print("Gold crossover alerts disabled.")
+
+    elif is_above and last_sent != today:
 
         message = (
             "🚨🚨🚨 ALERT! ALERT! ALERT!\n\n"
