@@ -1040,12 +1040,15 @@ def main():
 
     # QQC daily decline alert, independently checked during the TSX session.
     try:
-        daily_decline(
-            "QQC.TO", read_percent("QQC_DECLINE_PCT", "2"),
-            state, now, session, get_price=get_price,
-            ticker_factory=yf.Ticker, calendar_factory=mcal.get_calendar,
-            send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE
-        )
+        if os.getenv("QQC_ALERT_ENABLED", "true").strip().lower() == "true":
+            daily_decline(
+                "QQC.TO", read_percent("QQC_DECLINE_PCT", "2"),
+                state, now, session, get_price=get_price,
+                ticker_factory=yf.Ticker, calendar_factory=mcal.get_calendar,
+                send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE
+            )
+        else:
+            print("QQC decline alerts disabled.")
     except Exception as exc:
         print(f"QQC decline monitor failed: {type(exc).__name__}")
         errors.append("qqc_decline")
