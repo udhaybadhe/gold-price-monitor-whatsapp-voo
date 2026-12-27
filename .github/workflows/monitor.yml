@@ -37,10 +37,14 @@ jobs:
         env:
           QQC_ALERT_ENABLED: "true"
           QQC_DECLINE_PCT: "2"
+          QQC_INCREASE_ALERT_ENABLED: "true"
+          QQC_INCREASE_PCT: "2"
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           XCHP_ALERT_ENABLED: "true"
           XCHP_DECLINE_PCT: "8"
+          XCHP_INCREASE_ALERT_ENABLED: "true"
+          XCHP_INCREASE_PCT: "8"
           TZ: America/Toronto
           # Percent magnitudes; alerts are strictly above/below these thresholds.
           MNT_NAV_ALERT_ENABLED: "true"
