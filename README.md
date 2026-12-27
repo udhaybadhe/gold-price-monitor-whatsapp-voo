@@ -4,6 +4,7 @@ A Python 3.12 monitor for the TSX that sends notifications through Telegram. Pri
 
 ## Alerts and reports
 
+- **QQC daily decline:** alert once per TSX trading day when QQC.TO falls 2% or more from the previous trading session’s close. Change the positive magnitude `QQC_DECLINE_PCT: "2"` in `.github/workflows/monitor.yml` to adjust the inclusive threshold. Checks retry on unavailable data; no alerts on stale quotes or outside the session.
 - **MNT vs ZGLD:** one alert per trading day if MNT.TO is at least $0.01 above ZGLD.TO.
 - **MNT iNAV:** compares Yahoo Finance's CAD MNT quote against the Royal Canadian Mint's CAD intraday indicative NAV, not its closing NAV. A premium strictly above +3% or discount strictly below -3% triggers a separate alert, at most once per direction per trading day.
 - **MNT iNAV health:** the monitor checks the data every scheduled run during the TSX session and reports its current health inside the daily VFV message (no separate daily iNAV report or routine premium/discount percentage). Standalone threshold alerts keep both prices and timestamps. If data is unavailable, a warning is sent once per trading day at or after noon, including failures after an earlier successful check. Monitoring retries throughout the session.
@@ -32,7 +33,7 @@ A valid observation is stored even if no threshold alert is due or a Telegram de
 
 ## Tests
 
-- Run offline regression tests locally with `python -m unittest -v test_inav_monitor` after installing `requirements.txt`. These tests mock market data, Telegram and state writes; no real credentials are needed.
+- Run offline regression tests locally with `python -m unittest discover -v -p 'test_*monitor.py'` after installing `requirements.txt`. These tests mock market data, Telegram and state writes; no real credentials are needed.
 - **Unit Tests:** automatically runs state validation and the offline tests on pull requests and relevant pushes to master; it can also be dispatched manually.
 - **Test All Notifications:** manually sends 17 labeled sample messages using simulated data and the actual notification code; does not change state.
 - **Test iNav Live:** manually sends one real-data diagnostic. Use during trading hours to verify live Mint and Yahoo Finance comparison. A holiday or unavailable-data diagnostic is not proof of a valid live comparison.

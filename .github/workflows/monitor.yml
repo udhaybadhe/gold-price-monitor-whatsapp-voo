@@ -35,6 +35,7 @@ jobs:
       - name: Monitor prices
         id: monitor
         env:
+          QQC_DECLINE_PCT: "2"
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TZ: America/Toronto
