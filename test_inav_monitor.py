@@ -544,8 +544,8 @@ class MonitorTests(unittest.TestCase):
         self.assertNotIn("GOLD ETF PRICES", message)
         self.assertNotIn("MNT.TO", message)
         self.assertNotIn("ZGLD.TO", message)
-        self.assertIn("Gold monitor:", message)
-        self.assertIn("MNT NAV monitor:", message)
+        self.assertNotIn("Gold monitor: <b>Operational</b>", message)
+        self.assertNotIn("MNT NAV monitor: <b>Operational</b>", message)
 
     def test_vfv_once_daily_at_or_after_noon(self):
         with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)) as health, patch.object(
@@ -567,9 +567,19 @@ class MonitorTests(unittest.TestCase):
         for call in self.send.call_args_list:
             self.assert_vfv_report_has_no_gold_prices(call.args[0])
             self.assertIn("VFV OK", call.args[0])
-            self.assertIn("Gold monitor: <b>Operational</b>", call.args[0])
-            self.assertIn("MNT NAV monitor: <b>Operational</b>", call.args[0])
+            self.assertNotIn("Gold monitor: <b>Operational</b>", call.args[0])
+            self.assertNotIn("MNT NAV monitor: <b>Operational</b>", call.args[0])
         self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-30 12:00")
+
+    def test_vfv_failure_report_retains_only_non_operational_statuses(self):
+        with patch.object(monitor, "vfv_health", side_effect=ValueError("unavailable")):
+            monitor.report(self.state, DAY, self.session, "Operational", "Unavailable - stale")
+        self.send.assert_called_once()
+        message = self.send.call_args.args[0]
+        self.assertIn("VFV data unavailable.", message)
+        self.assertNotIn("Gold monitor:", message)
+        self.assertIn("MNT NAV monitor: <b>Unavailable - stale</b>", message)
+        self.assertIn("Checked:", message)
 
     def test_vfv_report_shows_unavailable_nav_health(self):
         with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)):
@@ -722,7 +732,7 @@ class MonitorTests(unittest.TestCase):
             monitor.main()
         self.send.assert_called_once()
         self.assertIn("VFV OK", self.send.call_args.args[0])
-        self.assertIn("MNT NAV monitor: <b>Operational</b>", self.send.call_args.args[0])
+        self.assertNotIn("MNT NAV monitor: <b>Operational</b>", self.send.call_args.args[0])
         self.assertNotIn("Premium:", self.send.call_args.args[0])
 
     def test_history_is_saved_on_every_valid_run_even_after_daily_report(self):

@@ -904,6 +904,17 @@ def gold_price_summary(now, session):
 # 12:00 PM
 # =====================================
 
+def report_footer(now, gold_status, mnt_nav_status):
+    """Only show gold monitor statuses when they require attention."""
+    lines = []
+    if gold_status != "Operational":
+        lines.append(f"Gold monitor: <b>{escape(gold_status)}</b>")
+    if mnt_nav_status != "Operational":
+        lines.append(f"MNT NAV monitor: <b>{escape(mnt_nav_status)}</b>")
+    lines.append(f"Checked: {now:%Y-%m-%d %I:%M %p} ET")
+    return "\n\n" + "\n".join(lines)
+
+
 def report(state, now, session, gold_status, mnt_nav_status):
 
     today = now.date().isoformat()
@@ -954,11 +965,7 @@ def report(state, now, session, gold_status, mnt_nav_status):
             #         now, session
             #     )
 
-            message += (
-                f"\n\nGold monitor: <b>{escape(gold_status)}</b>"
-                f"\nMNT NAV monitor: <b>{escape(mnt_nav_status)}</b>"
-                f"\nChecked: {now:%Y-%m-%d %I:%M %p} ET"
-            )
+            message += report_footer(now, gold_status, mnt_nav_status)
 
             send_telegram(message)
 
@@ -973,11 +980,7 @@ def report(state, now, session, gold_status, mnt_nav_status):
     #         now, session
     #     )
 
-    message += (
-        f"\n\nGold monitor: <b>{escape(gold_status)}</b>"
-        f"\nMNT NAV monitor: <b>{escape(mnt_nav_status)}</b>"
-        f"\nChecked: {now:%Y-%m-%d %I:%M %p} ET"
-    )
+    message += report_footer(now, gold_status, mnt_nav_status)
 
     send_telegram(message)
 
