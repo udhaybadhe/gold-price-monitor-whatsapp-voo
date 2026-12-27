@@ -12,7 +12,7 @@ class XCHPIntegrationTests(unittest.TestCase):
         state = {}
         session = session_for(DAY)
         with (
-            patch.dict(os.environ, {"TEST_MODE": "false", "XCHP_DECLINE_PCT": "7.25", "XCHP_ALERT_ENABLED": "true"}),
+            patch.dict(os.environ, {"TEST_MODE": "false", "XCHP_DECLINE_PCT": "7.25", "XCHP_ALERT_ENABLED": "true", "QQC_ALERT_ENABLED": "false"}),
             patch.object(monitor, "datetime") as clock,
             patch.object(monitor, "market_session", return_value=session),
             patch.object(monitor, "load_state", return_value=state),
@@ -30,7 +30,7 @@ class XCHPIntegrationTests(unittest.TestCase):
 
     def test_missing_threshold_does_not_use_a_fallback(self):
         with (
-            patch.dict(os.environ, {"TEST_MODE": "false", "XCHP_ALERT_ENABLED": "true"}),
+            patch.dict(os.environ, {"TEST_MODE": "false", "XCHP_ALERT_ENABLED": "true", "QQC_ALERT_ENABLED": "false"}),
             patch.object(monitor, "datetime") as clock,
             patch.object(monitor, "market_session", return_value=session_for(DAY)),
             patch.object(monitor, "load_state", return_value={}),

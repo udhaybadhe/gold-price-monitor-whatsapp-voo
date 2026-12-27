@@ -4,9 +4,9 @@ A Python 3.12 monitor for the TSX that sends notifications through Telegram. Pri
 
 ## Alerts and reports
 
-- **QQC daily decline:** alert once per TSX trading day when QQC.TO falls 3% or more from the previous trading session’s close. Change the positive magnitude `QQC_DECLINE_PCT: "3"` in `.github/workflows/monitor.yml` to adjust the inclusive threshold. Checks retry on unavailable data; no alerts on stale quotes or outside the session. Set `QQC_ALERT_ENABLED: "false"` to skip this check without changing its threshold; set it back to `"true"` to resume. Other monitors are unaffected.
+- **QQC daily decline:** alert once per TSX trading day when QQC.TO falls by at least the configured `QQC_DECLINE_PCT` from the previous trading session’s close. Set the positive magnitude in `.github/workflows/monitor.yml` to adjust the inclusive threshold. Checks retry on unavailable data; no alerts on stale quotes or outside the session. Set `QQC_ALERT_ENABLED: "false"` to skip this check without changing its threshold; set it back to `"true"` to resume. Other monitors are unaffected.
 - **MNT vs ZGLD:** one alert per trading day if MNT.TO is at least $0.01 above ZGLD.TO.
-- **MNT iNAV:** compares Yahoo Finance's CAD MNT quote against the Royal Canadian Mint's CAD intraday indicative NAV, not its closing NAV. A premium strictly above +4% or discount strictly below -4% (configurable) triggers a separate alert, at most once per direction per trading day.
+- **MNT iNAV:** compares Yahoo Finance's CAD MNT quote against the Royal Canadian Mint's CAD intraday indicative NAV, not its closing NAV. A premium strictly above the configured `MNT_PREMIUM_PCT` or discount strictly below the negative of `MNT_DISCOUNT_PCT` triggers a separate alert, at most once per direction per trading day.
 - **MNT iNAV health:** the monitor checks the data every scheduled run during the TSX session and reports its current health inside the daily VFV message (no separate daily iNAV report or routine premium/discount percentage). Standalone threshold alerts keep both prices and timestamps. If data is unavailable, a warning is sent once per trading day at or after noon, including failures after an earlier successful check. Monitoring retries throughout the session.
 - **VFV health:** one daily report at the first successful check at or after 12:00 PM ET includes drawdown from its historical high and the gold monitor status (bold, like the VFV health status), but no MNT/ZGLD price summaries. Crossover and iNAV threshold alerts remain separate. New all-time highs are included when detected in the VFV report. Unavailable VFV data prompts one warning per day and retries on subsequent monitoring runs.
 - **XCHP daily decline:** alert once per TSX trading day when XCHP.TO falls by at least the configured `XCHP_DECLINE_PCT` from the previous trading session’s close. Set the positive magnitude in `.github/workflows/monitor.yml` to adjust the inclusive threshold. The workflow setting is the only production threshold; if enabled and the setting is missing or invalid, the XCHP check fails rather than using a fallback. Checks retry on unavailable data; no alerts on stale quotes or outside the session. Set `XCHP_ALERT_ENABLED: "false"` to skip this check without changing its threshold; set it back to `"true"` to resume. Other monitors are unaffected.
@@ -25,7 +25,7 @@ VFV drawdown meter: 🟢🟢🟢🟢 NORMAL (below 5%), 🔴🟢🟢🟢 MILD DE
 
 ## Gold NAV thresholds
 
-Edit `MNT_PREMIUM_PCT` (workflow value `"4"`) and `MNT_DISCOUNT_PCT` (workflow value `"4"`) in the Monitor prices step of `.github/workflows/monitor.yml`. Use positive percentage magnitudes: discount 4 means below -4%. Exact threshold values are not alerts, and the MNT/ZGLD crossover remains unchanged. Set `MNT_NAV_ALERT_ENABLED: "false"` to mute both premium and discount alerts while keeping iNAV checks, CSV history, health reports and unavailable-data warnings active. Set it back to `"true"` to resume.
+Edit `MNT_PREMIUM_PCT` and `MNT_DISCOUNT_PCT` in the Monitor prices step of `.github/workflows/monitor.yml`. Use positive percentage magnitudes: discount 4 means below -4%. All four production percentage settings (QQC, XCHP, MNT premium, MNT discount) come exclusively from `monitor.yml`. Missing or invalid settings fail the corresponding enabled threshold check instead of falling back to a Python default. Exact threshold values are not alerts, and the MNT/ZGLD crossover remains unchanged. Set `MNT_NAV_ALERT_ENABLED: "false"` to mute both premium and discount alerts while keeping iNAV checks, CSV history, health reports and unavailable-data warnings active. Set it back to `"true"` to resume.
 
 ## 30-day price history
 
@@ -40,7 +40,7 @@ A valid observation is stored even if no threshold alert is due or a Telegram de
 
 - Run offline regression tests locally with `python -m unittest discover -v -p 'test_*monitor.py'` after installing `requirements.txt`. These tests mock market data, Telegram and state writes; no real credentials are needed.
 - **Unit Tests:** automatically runs state validation and the offline tests on pull requests and relevant pushes to master; it can also be dispatched manually.
-- **Test All Notifications:** manually sends 17 labeled sample messages using simulated data and the actual notification code; does not change state.
+- **Test All Notifications:** manually sends 17 labeled sample messages using simulated data, fixed test-only threshold fixtures and the actual notification code; does not change state.
 - **Test iNav Live:** manually sends one real-data diagnostic. Use during trading hours to verify live Mint and Yahoo Finance comparison. A holiday or unavailable-data diagnostic is not proof of a valid live comparison.
 - **Test Cron:** manually sends four Telegram connectivity messages at five-minute intervals.
 

@@ -3,8 +3,8 @@ import os
 from decimal import Decimal, InvalidOperation
 
 
-def read_percent(name, default=None):
-    raw = os.environ.get(name, default)
+def read_percent(name):
+    raw = os.environ.get(name)
     if raw is None:
         raise ValueError(f"{name} must be configured")
     try:

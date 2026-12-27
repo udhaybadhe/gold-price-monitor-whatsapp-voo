@@ -188,7 +188,13 @@ def main():
             side_effect=send_sample
         ),
         patch.object(m, "save_state"),
-        patch.object(m.RunPriceHistory, "persist")
+        patch.object(m.RunPriceHistory, "persist"),
+        # Simulated thresholds keep all sample messages deterministic; not production config.
+        patch.dict(os.environ, {
+            "MNT_NAV_ALERT_ENABLED": "true",
+            "MNT_PREMIUM_PCT": "3",
+            "MNT_DISCOUNT_PCT": "3"
+        })
     ):
 
         # 1. VFV daily report (no gold price summary)

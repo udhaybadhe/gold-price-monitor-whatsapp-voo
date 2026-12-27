@@ -12,7 +12,7 @@ class QQCIntegrationTests(unittest.TestCase):
         state = {}
         session = session_for(DAY)
         with (
-            patch.dict(os.environ, {"TEST_MODE": "false", "QQC_DECLINE_PCT": "7.25", "XCHP_ALERT_ENABLED": "false"}),
+            patch.dict(os.environ, {"TEST_MODE": "false", "QQC_DECLINE_PCT": "7.25", "QQC_ALERT_ENABLED": "true", "XCHP_ALERT_ENABLED": "false"}),
             patch.object(monitor, "datetime") as clock,
             patch.object(monitor, "market_session", return_value=session),
             patch.object(monitor, "load_state", return_value=state),
@@ -27,6 +27,26 @@ class QQCIntegrationTests(unittest.TestCase):
         calls = [call for call in decline.call_args_list if call.args[0] == "QQC.TO"]
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0].args, ("QQC.TO", Decimal("7.25"), state, DAY, session))
+
+    def test_missing_threshold_does_not_use_a_fallback(self):
+        with (
+            patch.dict(os.environ, {"TEST_MODE": "false", "QQC_ALERT_ENABLED": "true", "XCHP_ALERT_ENABLED": "false"}),
+            patch.object(monitor, "datetime") as clock,
+            patch.object(monitor, "market_session", return_value=session_for(DAY)),
+            patch.object(monitor, "load_state", return_value={}),
+            patch.object(monitor, "gold"),
+            patch.object(monitor, "mnt_nav"),
+            patch.object(monitor, "report") as report,
+            patch.object(monitor.RunPriceHistory, "persist"),
+            patch.object(monitor, "daily_decline") as decline,
+        ):
+            os.environ.pop("QQC_DECLINE_PCT", None)
+            clock.now.return_value = DAY
+            with self.assertRaises(SystemExit) as err:
+                monitor.main()
+            self.assertEqual(err.exception.code, 1)
+            decline.assert_not_called()
+            report.assert_called_once()
 
     def test_bad_alert_state_rejected(self):
         with self.assertRaises(RuntimeError):

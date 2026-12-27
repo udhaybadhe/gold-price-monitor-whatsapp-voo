@@ -108,10 +108,10 @@ class DailyDeclineTests(unittest.TestCase):
 
     def test_configurable_threshold(self):
         with patch.dict(os.environ, {"STOCK_TEST_PCT": "3.5"}):
-            self.assertEqual(read_percent("STOCK_TEST_PCT", "2"), D("3.5"))
+            self.assertEqual(read_percent("STOCK_TEST_PCT"), D("3.5"))
             self.assertEqual(self.run_check(limit="3.5"), "Operational")
             self.send.assert_not_called()
         for invalid in ("", "0", "-1", "NaN", "Infinity", "bad"):
             with patch.dict(os.environ, {"STOCK_TEST_PCT": invalid}):
                 with self.assertRaises(ValueError):
-                    read_percent("STOCK_TEST_PCT", "2")
+                    read_percent("STOCK_TEST_PCT")
