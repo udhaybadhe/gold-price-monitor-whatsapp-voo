@@ -14,6 +14,7 @@ from pathlib import Path
 from html.parser import HTMLParser
 from html import escape
 from price_history import RunPriceHistory
+from threshold_config import read_percent
 
 
 # =====================================
@@ -691,12 +692,16 @@ def mnt_nav(state, now, session, history=None):
     )
     key = None
 
-    if premium > Decimal("3"):
+    # Both YAML values are positive magnitudes; discount is compared negatively.
+    premium_threshold = read_percent("MNT_PREMIUM_PCT", "4")
+    discount_threshold = read_percent("MNT_DISCOUNT_PCT", "2")
+
+    if premium > premium_threshold:
         label = "Premium"
         status = "HIGH PREMIUM"
         if state.get(premium_key) != today:
             key = premium_key
-    elif premium < Decimal("-3"):
+    elif premium < -discount_threshold:
         label = "Discount"
         status = "HIGH DISCOUNT"
         if state.get(discount_key) != today:

@@ -38,6 +38,9 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TZ: America/Toronto
+          # Percent magnitudes; alerts are strictly above/below these thresholds.
+          MNT_PREMIUM_PCT: "4"
+          MNT_DISCOUNT_PCT: "2"
         run: python monitor.py
 
       - name: Save monitoring state and price history

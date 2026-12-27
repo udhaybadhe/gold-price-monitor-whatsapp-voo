@@ -200,14 +200,14 @@ def main():
         # 3. MNT above ZGLD
         sample_gold()
 
-        # 4. NAV premium above 3%
-        sample_nav(at(11, 15), "65.00")
+        # 4. NAV premium above 4%
+        sample_nav(at(11, 15), "65.50")
 
-        # 5. NAV discount below -3%
-        sample_nav(at(11, 15), "60.00")
+        # 5. NAV discount below -2%
+        sample_nav(at(11, 15), "61.50")
 
         # 6. Premium alert at noon (same format as other threshold alerts)
-        sample_nav(at(12, 0), "65.00")
+        sample_nav(at(12, 0), "65.50")
 
         # 7. VFV mild decline
         sample_vfv(at(12, 0), drawdown=6.25)
