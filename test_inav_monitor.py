@@ -85,7 +85,8 @@ class MonitorTests(unittest.TestCase):
         self.enterContext(patch.object(price_history, "GOLD_HISTORY_FILE", folder / "gold.csv"))
         self.enterContext(patch.object(price_history, "NAV_HISTORY_FILE", folder / "nav.csv"))
         self.enterContext(patch.dict(os.environ, {
-            "MNT_PREMIUM_PCT": "3", "MNT_DISCOUNT_PCT": "3"
+            "MNT_PREMIUM_PCT": "3", "MNT_DISCOUNT_PCT": "3",
+            "QQC_DECLINE_PCT": "2", "XCHP_DECLINE_PCT": "5"
         }))
         # Fail closed if any test accidentally tries to use a real network.
         self.enterContext(patch.object(monitor.requests, "post", side_effect=AssertionError("Real HTTP blocked")))

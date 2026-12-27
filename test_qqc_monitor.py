@@ -12,7 +12,7 @@ class QQCIntegrationTests(unittest.TestCase):
         state = {}
         session = session_for(DAY)
         with (
-            patch.dict(os.environ, {"TEST_MODE": "false", "QQC_DECLINE_PCT": "7.25"}),
+            patch.dict(os.environ, {"TEST_MODE": "false", "QQC_DECLINE_PCT": "7.25", "XCHP_DECLINE_PCT": "5"}),
             patch.object(monitor, "datetime") as clock,
             patch.object(monitor, "market_session", return_value=session),
             patch.object(monitor, "load_state", return_value=state),
