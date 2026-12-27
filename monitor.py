@@ -693,6 +693,10 @@ def mnt_nav(state, now, session, history=None):
         "Operational - iNAV age unverified"
         if nav_time is None else "Operational"
     )
+    if os.getenv("MNT_NAV_ALERT_ENABLED", "true").strip().lower() != "true":
+        print("MNT NAV premium/discount alerts disabled.")
+        return health_status
+
     key = None
 
     # Both YAML values are positive magnitudes; discount is compared negatively.
