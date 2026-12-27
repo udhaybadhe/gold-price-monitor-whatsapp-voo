@@ -41,8 +41,8 @@ jobs:
           XCHP_DECLINE_PCT: "5"
           TZ: America/Toronto
           # Percent magnitudes; alerts are strictly above/below these thresholds.
-          MNT_PREMIUM_PCT: "3"
-          MNT_DISCOUNT_PCT: "3"
+          MNT_PREMIUM_PCT: "4"
+          MNT_DISCOUNT_PCT: "4"
         run: python monitor.py
 
       - name: Save monitoring state and price history
