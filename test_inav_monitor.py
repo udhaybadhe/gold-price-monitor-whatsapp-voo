@@ -86,7 +86,8 @@ class MonitorTests(unittest.TestCase):
         self.enterContext(patch.object(price_history, "NAV_HISTORY_FILE", folder / "nav.csv"))
         self.enterContext(patch.dict(os.environ, {
             "MNT_PREMIUM_PCT": "3", "MNT_DISCOUNT_PCT": "3",
-            "XCHP_DECLINE_PCT": "7.25", "QQC_DECLINE_PCT": "7.25"
+            "XCHP_DECLINE_PCT": "7.25", "QQC_DECLINE_PCT": "7.25",
+            "GOLD_CROSSOVER_ALERT_ENABLED": "true"
         }))
         # Fail closed if any test accidentally tries to use a real network.
         self.enterContext(patch.object(monitor.requests, "post", side_effect=AssertionError("Real HTTP blocked")))
@@ -430,6 +431,34 @@ class MonitorTests(unittest.TestCase):
                 self.assertEqual(monitor.gold(self.state, DAY, self.session), "Operational")
         self.assertEqual(self.send.call_count, 1)
         self.assertIn("<b>+$0.01</b>", self.send.call_args.args[0])
+
+    def test_gold_alert_disabled_keeps_history_and_resumes_once(self):
+        history = price_history.RunPriceHistory(DAY)
+        with patch.dict(os.environ, {"GOLD_CROSSOVER_ALERT_ENABLED": "false"}), patch.object(
+            monitor, "get_price", side_effect=self.gold_prices("55.01", "55.00")
+        ):
+            self.assertEqual(monitor.gold(self.state, DAY, self.session, history=history), "Operational")
+        self.send.assert_not_called()
+        self.assertTrue(self.state["mnt_above"])
+        self.assertNotIn("gold_alert_last_sent", self.state)
+        self.assertEqual(history.gold_row["difference_cad"], "0.01")
+        history.persist()
+        self.assertIn("55.01", price_history.GOLD_HISTORY_FILE.read_text())
+        for _ in range(2):
+            with patch.dict(os.environ, {"GOLD_CROSSOVER_ALERT_ENABLED": "true"}), patch.object(
+                monitor, "get_price", side_effect=self.gold_prices("55.01", "55.00")
+            ):
+                self.assertEqual(monitor.gold(self.state, DAY, self.session), "Operational")
+        self.send.assert_called_once()
+        self.assertEqual(self.state["gold_alert_last_sent"], DAY.date().isoformat())
+
+    def test_gold_switch_defaults_to_enabled(self):
+        with patch.dict(os.environ), patch.object(
+            monitor, "get_price", side_effect=self.gold_prices("55.01", "55.00")
+        ):
+            os.environ.pop("GOLD_CROSSOVER_ALERT_ENABLED", None)
+            self.assertEqual(monitor.gold(self.state, DAY, self.session), "Operational")
+        self.send.assert_called_once()
 
     def test_gold_next_day(self):
         for now in (DAY, DAY + timedelta(days=1)):

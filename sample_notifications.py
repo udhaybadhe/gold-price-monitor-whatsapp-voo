@@ -191,6 +191,7 @@ def main():
         patch.object(m.RunPriceHistory, "persist"),
         # Simulated thresholds keep all sample messages deterministic; not production config.
         patch.dict(os.environ, {
+            "GOLD_CROSSOVER_ALERT_ENABLED": "true",
             "MNT_NAV_ALERT_ENABLED": "true",
             "MNT_PREMIUM_PCT": "3",
             "MNT_DISCOUNT_PCT": "3"
