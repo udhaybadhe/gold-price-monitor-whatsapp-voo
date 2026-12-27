@@ -83,7 +83,7 @@ class MonitorTests(unittest.TestCase):
         self.enterContext(patch.object(price_history, "GOLD_HISTORY_FILE", folder / "gold.csv"))
         self.enterContext(patch.object(price_history, "NAV_HISTORY_FILE", folder / "nav.csv"))
         self.enterContext(patch.dict(os.environ, {
-            "MNT_PREMIUM_PCT": "4", "MNT_DISCOUNT_PCT": "2"
+            "MNT_PREMIUM_PCT": "3", "MNT_DISCOUNT_PCT": "3"
         }))
         # Fail closed if any test accidentally tries to use a real network.
         self.enterContext(patch.object(monitor.requests, "post", side_effect=AssertionError("Real HTTP blocked")))
@@ -278,7 +278,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_nav_exact_boundaries_and_normal_range_before_noon(self):
         now = DAY.replace(hour=11, minute=0)
-        for value in ("4.00", "-2.00", "0.00", "3.99", "-1.99", "-1.01"):
+        for value in ("3.00", "-3.00", "0.00", "2.99", "-2.99", "-2.01"):
             with self.subTest(value=value):
                 with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value(value,now)):
                     monitor.mnt_nav(self.state, now, self.session)
@@ -286,15 +286,15 @@ class MonitorTests(unittest.TestCase):
 
     def test_nav_premium_discount_independent_and_deduplicated(self):
         now = DAY.replace(hour=11,minute=0)
-        for value in ("4.01", "5.00", "-2.01", "-4.00"):
+        for value in ("3.01", "4.00", "-3.01", "-4.00"):
             with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value(value,now)):
                 monitor.mnt_nav(self.state, now, self.session)
         self.assertEqual(self.send.call_count, 2)
         self.assertIn("<b>MNT NAV PREMIUM ALERT</b>", self.send.call_args_list[0].args[0])
-        self.assertIn("<b>+4.01%</b>", self.send.call_args_list[0].args[0])
+        self.assertIn("<b>+3.01%</b>", self.send.call_args_list[0].args[0])
         self.assertIn("Status: <b>HIGH PREMIUM</b>", self.send.call_args_list[0].args[0])
         self.assertIn("<b>MNT NAV DISCOUNT ALERT</b>", self.send.call_args_list[1].args[0])
-        self.assertIn("<b>-2.01%</b>", self.send.call_args_list[1].args[0])
+        self.assertIn("<b>-3.01%</b>", self.send.call_args_list[1].args[0])
         self.assertIn("Status: <b>HIGH DISCOUNT</b>", self.send.call_args_list[1].args[0])
 
     def test_nav_thresholds_can_be_overridden_by_yaml_environment(self):
@@ -316,7 +316,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_nav_next_day_alerts_again(self):
         for now in (DAY, DAY + timedelta(days=1)):
-            with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("4.45", now)):
+            with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("3.45", now)):
                 monitor.mnt_nav(self.state, now, session_for(now))
         self.assertEqual(self.send.call_count, 2)
 
@@ -393,7 +393,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_nav_delivery_failure_does_not_mark_alert(self):
         self.send.side_effect = RuntimeError("mock Telegram failure")
-        with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("4.45")):
+        with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("3.45")):
             with self.assertRaises(RuntimeError):
                 monitor.mnt_nav(self.state, DAY, self.session)
         self.assertNotIn("mnt_premium_alert_last_sent", self.state)

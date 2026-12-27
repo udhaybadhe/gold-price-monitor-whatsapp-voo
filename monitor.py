@@ -693,8 +693,8 @@ def mnt_nav(state, now, session, history=None):
     key = None
 
     # Both YAML values are positive magnitudes; discount is compared negatively.
-    premium_threshold = read_percent("MNT_PREMIUM_PCT", "4")
-    discount_threshold = read_percent("MNT_DISCOUNT_PCT", "2")
+    premium_threshold = read_percent("MNT_PREMIUM_PCT", "3")
+    discount_threshold = read_percent("MNT_DISCOUNT_PCT", "3")
 
     if premium > premium_threshold:
         label = "Premium"
