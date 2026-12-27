@@ -13,7 +13,7 @@ from decimal import Decimal
 from pathlib import Path
 from html.parser import HTMLParser
 from html import escape
-from daily_decline import daily_decline
+from daily_decline import daily_decline, daily_increase
 from price_history import RunPriceHistory
 from threshold_config import read_percent
 
@@ -149,12 +149,14 @@ def validate_state(state):
     daily_keys = (
         "gold_alert_last_sent",
         "qqc_decline_alert_last_sent",
+        "qqc_increase_alert_last_sent",
         "mnt_premium_alert_last_sent",
         "mnt_discount_alert_last_sent",
         "mnt_nav_report_last_sent",
         "mnt_nav_fail_alert_last_sent",
         "holiday_alert_last_sent",
         "xchp_decline_alert_last_sent",
+        "xchp_increase_alert_last_sent",
     )
     slot_keys = ("vfv_report_last_sent", "vfv_fail_alert_sent")
 
@@ -1041,6 +1043,8 @@ def main():
     state = load_state()
 
     errors = []
+    # Share validated quotes between directions within this run only.
+    etf_quote_cache = {}
 
     # QQC daily decline alert, independently checked during the TSX session.
     try:
@@ -1049,7 +1053,8 @@ def main():
                 "QQC.TO", read_percent("QQC_DECLINE_PCT"),
                 state, now, session, get_price=get_price,
                 ticker_factory=yf.Ticker, calendar_factory=mcal.get_calendar,
-                send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE
+                send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE,
+                quote_cache=etf_quote_cache
             )
         else:
             print("QQC decline alerts disabled.")
@@ -1089,13 +1094,31 @@ def main():
                 "XCHP.TO", read_percent("XCHP_DECLINE_PCT"),
                 state, now, session, get_price=get_price,
                 ticker_factory=yf.Ticker, calendar_factory=mcal.get_calendar,
-                send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE
+                send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE,
+                quote_cache=etf_quote_cache
             )
         else:
             print("XCHP decline alerts disabled.")
     except Exception as exc:
         print(f"XCHP decline monitor failed: {type(exc).__name__}")
         errors.append("xchp_decline")
+
+    # Daily increase alerts are independent of the decline switches and state.
+    for name in ("QQC", "XCHP"):
+        try:
+            if os.getenv(f"{name}_INCREASE_ALERT_ENABLED", "false").strip().lower() == "true":
+                daily_increase(
+                    f"{name}.TO", read_percent(f"{name}_INCREASE_PCT"),
+                    state, now, session, get_price=get_price,
+                    ticker_factory=yf.Ticker, calendar_factory=mcal.get_calendar,
+                    send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE,
+                    quote_cache=etf_quote_cache
+                )
+            else:
+                print(f"{name} increase alerts disabled.")
+        except Exception as exc:
+            print(f"{name} increase monitor failed: {type(exc).__name__}")
+            errors.append(f"{name.lower()}_increase")
 
     # VFV report at 12:00 PM (retry on later runs if needed)
     try:

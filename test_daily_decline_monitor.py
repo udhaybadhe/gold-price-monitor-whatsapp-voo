@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from daily_decline import daily_decline
+from daily_decline import daily_decline, daily_increase
 from threshold_config import read_percent
 from unittest.mock import patch
 import os
@@ -105,6 +105,59 @@ class DailyDeclineTests(unittest.TestCase):
         self.save.assert_not_called()
         self.send.side_effect = None
         self.assertEqual(self.run_check(), "Alert sent")
+
+    def increase(self, symbol="QQC.TO", limit="2", now=None, session=None, **kwargs):
+        return daily_increase(
+            symbol, D(limit), self.state, now or self.now,
+            self.session if session is None else session,
+            get_price=self.price, ticker_factory=self.ticker,
+            calendar_factory=self.calendar, send=self.send, save=self.save, **kwargs
+        )
+
+    def test_increase_inclusive_and_independent_of_decline(self):
+        self.run_check()  # QQC decline already sent today.
+        self.price.return_value = D("101.99"), self.now
+        self.assertEqual(self.increase(), "Operational")
+        self.price.return_value = D("102"), self.now
+        self.assertEqual(self.increase(), "Alert sent")
+        self.assertEqual(self.increase(), "Alert already sent")
+        self.price.return_value = D("108"), self.now
+        self.assertEqual(self.increase("XCHP.TO", "8"), "Alert sent")
+        self.assertEqual(self.send.call_count, 3)
+        message = self.send.call_args_list[1].args[0]
+        self.assertIn("🟢 <b>QQC DAILY INCREASE ALERT</b>", message)
+        self.assertIn("Daily Change: <b>+2.00%", message)
+        self.assertIn("Alert threshold: <b>+2%", message)
+        self.assertIn("XCHP DAILY INCREASE ALERT", self.send.call_args_list[2].args[0])
+        self.assertEqual(self.state["qqc_increase_alert_last_sent"], "2026-12-29")
+        self.assertEqual(self.state["xchp_increase_alert_last_sent"], "2026-12-29")
+
+    def test_increase_quote_age_boundary_and_failure_retry(self):
+        self.price.return_value = D("103"), self.now - timedelta(minutes=91)
+        self.assertEqual(self.increase(), "Unavailable")
+        self.price.return_value = D("103"), self.now - timedelta(minutes=90)
+        self.send.side_effect = RuntimeError("Telegram unavailable")
+        with self.assertRaises(RuntimeError):
+            self.increase()
+        self.assertEqual(self.state, {})
+        self.send.side_effect = None
+        self.assertEqual(self.increase(), "Alert sent")
+        tomorrow = self.now + timedelta(days=1)
+        self.calendar.return_value.schedule.return_value.index = pd.DatetimeIndex(["2026-12-29"])
+        self.price.return_value = D("83"), tomorrow
+        self.assertEqual(self.increase(now=tomorrow, session=self.make_session(tomorrow)), "Alert sent")
+
+    def test_both_directions_share_validated_quote(self):
+        cache = {}
+        self.price.return_value = D("103"), self.now
+        self.assertEqual(daily_decline(
+            "QQC.TO", D("2"), self.state, self.now, self.session,
+            get_price=self.price, ticker_factory=self.ticker, calendar_factory=self.calendar,
+            send=self.send, save=self.save, quote_cache=cache
+        ), "Operational")
+        self.assertEqual(self.increase(quote_cache=cache), "Alert sent")
+        self.price.assert_called_once_with("QQC.TO")
+        self.ticker.assert_called_once_with("QQC.TO")
 
     def test_configurable_threshold(self):
         with patch.dict(os.environ, {"STOCK_TEST_PCT": "3.5"}):
