@@ -85,7 +85,8 @@ class MonitorTests(unittest.TestCase):
         self.enterContext(patch.object(price_history, "GOLD_HISTORY_FILE", folder / "gold.csv"))
         self.enterContext(patch.object(price_history, "NAV_HISTORY_FILE", folder / "nav.csv"))
         self.enterContext(patch.dict(os.environ, {
-            "MNT_PREMIUM_PCT": "3", "MNT_DISCOUNT_PCT": "3"
+            "MNT_PREMIUM_PCT": "3", "MNT_DISCOUNT_PCT": "3",
+            "XCHP_DECLINE_PCT": "7.25", "QQC_DECLINE_PCT": "7.25"
         }))
         # Fail closed if any test accidentally tries to use a real network.
         self.enterContext(patch.object(monitor.requests, "post", side_effect=AssertionError("Real HTTP blocked")))
@@ -314,6 +315,23 @@ class MonitorTests(unittest.TestCase):
                 with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("5.00")):
                     with self.assertRaises(ValueError):
                         monitor.mnt_nav(self.state, DAY, self.session)
+        self.send.assert_not_called()
+
+    def test_nav_missing_threshold_fails_without_alert(self):
+        for name in ("MNT_PREMIUM_PCT", "MNT_DISCOUNT_PCT"):
+            with patch.dict(os.environ), patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("5.00")):
+                os.environ.pop(name, None)
+                with self.assertRaisesRegex(ValueError, name):
+                    monitor.mnt_nav(self.state, DAY, self.session)
+        self.send.assert_not_called()
+
+    def test_nav_disabled_does_not_require_thresholds(self):
+        with patch.dict(os.environ, {"MNT_NAV_ALERT_ENABLED": "false"}), patch.object(
+            monitor, "get_mnt_nav", return_value=self.nav_value("5.00")
+        ):
+            for name in ("MNT_PREMIUM_PCT", "MNT_DISCOUNT_PCT"):
+                os.environ.pop(name, None)
+            self.assertEqual(monitor.mnt_nav(self.state, DAY, self.session), "Operational")
         self.send.assert_not_called()
 
     def test_nav_next_day_alerts_again(self):

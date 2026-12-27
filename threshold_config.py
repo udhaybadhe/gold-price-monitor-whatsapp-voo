@@ -3,9 +3,12 @@ import os
 from decimal import Decimal, InvalidOperation
 
 
-def read_percent(name, default):
+def read_percent(name):
+    raw = os.environ.get(name)
+    if raw is None:
+        raise ValueError(f"{name} must be configured")
     try:
-        value = Decimal(os.environ.get(name, default))
+        value = Decimal(raw)
         if value.is_finite() and value > 0:
             return value
     except InvalidOperation:

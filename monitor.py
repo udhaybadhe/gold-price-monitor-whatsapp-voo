@@ -700,8 +700,8 @@ def mnt_nav(state, now, session, history=None):
     key = None
 
     # Both YAML values are positive magnitudes; discount is compared negatively.
-    premium_threshold = read_percent("MNT_PREMIUM_PCT", "3")
-    discount_threshold = read_percent("MNT_DISCOUNT_PCT", "3")
+    premium_threshold = read_percent("MNT_PREMIUM_PCT")
+    discount_threshold = read_percent("MNT_DISCOUNT_PCT")
 
     if premium > premium_threshold:
         label = "Premium"
@@ -1046,7 +1046,7 @@ def main():
     try:
         if os.getenv("QQC_ALERT_ENABLED", "true").strip().lower() == "true":
             daily_decline(
-                "QQC.TO", read_percent("QQC_DECLINE_PCT", "2"),
+                "QQC.TO", read_percent("QQC_DECLINE_PCT"),
                 state, now, session, get_price=get_price,
                 ticker_factory=yf.Ticker, calendar_factory=mcal.get_calendar,
                 send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE
@@ -1086,7 +1086,7 @@ def main():
     try:
         if os.getenv("XCHP_ALERT_ENABLED", "true").strip().lower() == "true":
             daily_decline(
-                "XCHP.TO", read_percent("XCHP_DECLINE_PCT", "5"),
+                "XCHP.TO", read_percent("XCHP_DECLINE_PCT"),
                 state, now, session, get_price=get_price,
                 ticker_factory=yf.Ticker, calendar_factory=mcal.get_calendar,
                 send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE
