@@ -1084,12 +1084,15 @@ def main():
 
     # XCHP daily decline alert, independently checked during the TSX session.
     try:
-        daily_decline(
-            "XCHP.TO", read_percent("XCHP_DECLINE_PCT", "5"),
-            state, now, session, get_price=get_price,
-            ticker_factory=yf.Ticker, calendar_factory=mcal.get_calendar,
-            send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE
-        )
+        if os.getenv("XCHP_ALERT_ENABLED", "true").strip().lower() == "true":
+            daily_decline(
+                "XCHP.TO", read_percent("XCHP_DECLINE_PCT", "5"),
+                state, now, session, get_price=get_price,
+                ticker_factory=yf.Ticker, calendar_factory=mcal.get_calendar,
+                send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE
+            )
+        else:
+            print("XCHP decline alerts disabled.")
     except Exception as exc:
         print(f"XCHP decline monitor failed: {type(exc).__name__}")
         errors.append("xchp_decline")
