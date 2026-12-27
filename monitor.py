@@ -1086,7 +1086,7 @@ def main():
     try:
         if os.getenv("XCHP_ALERT_ENABLED", "true").strip().lower() == "true":
             daily_decline(
-                "XCHP.TO", read_percent("XCHP_DECLINE_PCT", "5"),
+                "XCHP.TO", read_percent("XCHP_DECLINE_PCT"),
                 state, now, session, get_price=get_price,
                 ticker_factory=yf.Ticker, calendar_factory=mcal.get_calendar,
                 send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE
