@@ -4,7 +4,7 @@ A Python 3.12 monitor for the TSX that sends notifications through Telegram. Pri
 
 ## Alerts and reports
 
-- **QQC daily decline:** alert once per TSX trading day when QQC.TO falls 2% or more from the previous trading session’s close. Change the positive magnitude `QQC_DECLINE_PCT: "2"` in `.github/workflows/monitor.yml` to adjust the inclusive threshold. Checks retry on unavailable data; no alerts on stale quotes or outside the session.
+- **QQC daily decline:** alert once per TSX trading day when QQC.TO falls 3% or more from the previous trading session’s close. Change the positive magnitude `QQC_DECLINE_PCT: "3"` in `.github/workflows/monitor.yml` to adjust the inclusive threshold. Checks retry on unavailable data; no alerts on stale quotes or outside the session. Set `QQC_ALERT_ENABLED: "false"` to skip this check without changing its threshold; set it back to `"true"` to resume. Other monitors are unaffected.
 - **MNT vs ZGLD:** one alert per trading day if MNT.TO is at least $0.01 above ZGLD.TO.
 - **MNT iNAV:** compares Yahoo Finance's CAD MNT quote against the Royal Canadian Mint's CAD intraday indicative NAV, not its closing NAV. A premium strictly above +3% or discount strictly below -3% (configurable) triggers a separate alert, at most once per direction per trading day.
 - **MNT iNAV health:** the monitor checks the data every scheduled run during the TSX session and reports its current health inside the daily VFV message (no separate daily iNAV report or routine premium/discount percentage). Standalone threshold alerts keep both prices and timestamps. If data is unavailable, a warning is sent once per trading day at or after noon, including failures after an earlier successful check. Monitoring retries throughout the session.
