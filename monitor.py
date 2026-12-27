@@ -13,7 +13,9 @@ from decimal import Decimal
 from pathlib import Path
 from html.parser import HTMLParser
 from html import escape
+from daily_decline import daily_decline
 from price_history import RunPriceHistory
+from threshold_config import read_percent
 
 
 # =====================================
@@ -151,6 +153,7 @@ def validate_state(state):
         "mnt_nav_report_last_sent",
         "mnt_nav_fail_alert_last_sent",
         "holiday_alert_last_sent",
+        "xchp_decline_alert_last_sent",
     )
     slot_keys = ("vfv_report_last_sent", "vfv_fail_alert_sent")
 
@@ -1054,6 +1057,18 @@ def main():
         print(f"MNT NAV monitor failed: {type(exc).__name__}")
 
         errors.append("mnt_nav")
+
+    # XCHP daily decline alert, independently checked during the TSX session.
+    try:
+        daily_decline(
+            "XCHP.TO", read_percent("XCHP_DECLINE_PCT", "5"),
+            state, now, session, get_price=get_price,
+            ticker_factory=yf.Ticker, calendar_factory=mcal.get_calendar,
+            send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE
+        )
+    except Exception as exc:
+        print(f"XCHP decline monitor failed: {type(exc).__name__}")
+        errors.append("xchp_decline")
 
     # VFV report at 12:00 PM (retry on later runs if needed)
     try:

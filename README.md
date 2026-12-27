@@ -8,6 +8,7 @@ A Python 3.12 monitor for the TSX that sends notifications through Telegram. Pri
 - **MNT iNAV:** compares Yahoo Finance's CAD MNT quote against the Royal Canadian Mint's CAD intraday indicative NAV, not its closing NAV. A premium strictly above +3% or discount strictly below -3% triggers a separate alert, at most once per direction per trading day.
 - **MNT iNAV health:** the monitor checks the data every scheduled run during the TSX session and reports its current health inside the daily VFV message (no separate daily iNAV report or routine premium/discount percentage). Standalone threshold alerts keep both prices and timestamps. If data is unavailable, a warning is sent once per trading day at or after noon, including failures after an earlier successful check. Monitoring retries throughout the session.
 - **VFV health:** one daily report at the first successful check at or after 12:00 PM ET includes drawdown from its historical high and the gold monitor status (bold, like the VFV health status), but no MNT/ZGLD price summaries. Crossover and iNAV threshold alerts remain separate. New all-time highs are included when detected in the VFV report. Unavailable VFV data prompts one warning per day and retries on subsequent monitoring runs.
+- **XCHP daily decline:** alert once per TSX trading day when XCHP.TO falls 5% or more from the previous trading session’s close. Change the positive magnitude `XCHP_DECLINE_PCT: "5"` in `.github/workflows/monitor.yml` to adjust the inclusive threshold. Checks retry on unavailable data; no alerts on stale quotes or outside the session.
 - Weekday TSX holidays generate one notification at or after 10 AM. There are no regular weekend notifications.
 
 For intraday checks, the monitor accepts same-day quotes and verified iNAV timestamps at most 90 minutes old. MNT iNAV and price timestamps must be within 90 minutes of each other. The TSX calendar handles holidays and early closures; intraday alerts stop at market close.
@@ -32,7 +33,7 @@ A valid observation is stored even if no threshold alert is due or a Telegram de
 
 ## Tests
 
-- Run offline regression tests locally with `python -m unittest -v test_inav_monitor` after installing `requirements.txt`. These tests mock market data, Telegram and state writes; no real credentials are needed.
+- Run offline regression tests locally with `python -m unittest discover -v -p 'test_*monitor.py'` after installing `requirements.txt`. These tests mock market data, Telegram and state writes; no real credentials are needed.
 - **Unit Tests:** automatically runs state validation and the offline tests on pull requests and relevant pushes to master; it can also be dispatched manually.
 - **Test All Notifications:** manually sends 17 labeled sample messages using simulated data and the actual notification code; does not change state.
 - **Test iNav Live:** manually sends one real-data diagnostic. Use during trading hours to verify live Mint and Yahoo Finance comparison. A holiday or unavailable-data diagnostic is not proof of a valid live comparison.
