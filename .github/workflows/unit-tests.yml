@@ -36,4 +36,4 @@ jobs:
           test -f state.json
           python -c "import monitor; monitor.load_state()"
       - name: Run offline unit tests
-        run: python -m unittest -v test_inav_monitor
+        run: python -m unittest discover -v -p 'test_*monitor.py'
