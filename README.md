@@ -5,7 +5,7 @@ A Python 3.12 monitor for the TSX that sends notifications through Telegram. Pri
 ## Alerts and reports
 
 - **MNT vs ZGLD:** one alert per trading day if MNT.TO is at least $0.01 above ZGLD.TO.
-- **MNT iNAV:** compares Yahoo Finance's CAD MNT quote against the Royal Canadian Mint's CAD intraday indicative NAV, not its closing NAV. A premium strictly above +3% or discount strictly below -3% triggers a separate alert, at most once per direction per trading day.
+- **MNT iNAV:** compares Yahoo Finance's CAD MNT quote against the Royal Canadian Mint's CAD intraday indicative NAV, not its closing NAV. A premium strictly above +3% or discount strictly below -3% (configurable) triggers a separate alert, at most once per direction per trading day.
 - **MNT iNAV health:** the monitor checks the data every scheduled run during the TSX session and reports its current health inside the daily VFV message (no separate daily iNAV report or routine premium/discount percentage). Standalone threshold alerts keep both prices and timestamps. If data is unavailable, a warning is sent once per trading day at or after noon, including failures after an earlier successful check. Monitoring retries throughout the session.
 - **VFV health:** one daily report at the first successful check at or after 12:00 PM ET includes drawdown from its historical high and the gold monitor status (bold, like the VFV health status), but no MNT/ZGLD price summaries. Crossover and iNAV threshold alerts remain separate. New all-time highs are included when detected in the VFV report. Unavailable VFV data prompts one warning per day and retries on subsequent monitoring runs.
 - Weekday TSX holidays generate one notification at or after 10 AM. There are no regular weekend notifications.
@@ -20,6 +20,10 @@ VFV drawdown meter: 🟢🟢🟢🟢 NORMAL (below 5%), 🔴🟢🟢🟢 MILD DE
 2. Set the external cron service to dispatch `.github/workflows/monitor.yml` on `master` every 15 minutes during the desired weekday monitoring window. The workflow uses `workflow_dispatch`, not GitHub's built-in schedule. Verify the cron service uses Toronto time, including daylight saving time.
 3. The Python monitor has an outer weekday window of 9:30 AM through 5:00 PM ET; the exchange calendar controls actual trading hours.
 4. Keep write access for the production workflow so it can commit updated `state.json`. The workflow serializes runs with a concurrency group. Test workflows use read-only repository permissions.
+
+## Gold NAV thresholds
+
+Edit `MNT_PREMIUM_PCT` (default `"3"`) and `MNT_DISCOUNT_PCT` (default `"3"`) in the Monitor prices step of `.github/workflows/monitor.yml`. Use positive percentage magnitudes: discount 3 means below -3%. Exact threshold values are not alerts, and the MNT/ZGLD crossover remains unchanged.
 
 ## 30-day price history
 

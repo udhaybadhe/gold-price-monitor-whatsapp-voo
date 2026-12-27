@@ -82,6 +82,9 @@ class MonitorTests(unittest.TestCase):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(price_history, "GOLD_HISTORY_FILE", folder / "gold.csv"))
         self.enterContext(patch.object(price_history, "NAV_HISTORY_FILE", folder / "nav.csv"))
+        self.enterContext(patch.dict(os.environ, {
+            "MNT_PREMIUM_PCT": "3", "MNT_DISCOUNT_PCT": "3"
+        }))
         # Fail closed if any test accidentally tries to use a real network.
         self.enterContext(patch.object(monitor.requests, "post", side_effect=AssertionError("Real HTTP blocked")))
         self.fetch = self.enterContext(patch.object(monitor.requests, "get", side_effect=AssertionError("Real HTTP blocked")))
@@ -293,6 +296,23 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("<b>MNT NAV DISCOUNT ALERT</b>", self.send.call_args_list[1].args[0])
         self.assertIn("<b>-3.01%</b>", self.send.call_args_list[1].args[0])
         self.assertIn("Status: <b>HIGH DISCOUNT</b>", self.send.call_args_list[1].args[0])
+
+    def test_nav_thresholds_can_be_overridden_by_yaml_environment(self):
+        with patch.dict(os.environ, {"MNT_PREMIUM_PCT": "5.5", "MNT_DISCOUNT_PCT": "1.5"}):
+            for value in ("5.50", "-1.50", "5.51", "-1.51"):
+                with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value(value)):
+                    monitor.mnt_nav(self.state, DAY, self.session)
+        self.assertEqual(self.send.call_count, 2)
+        self.assertIn("+5.51%", self.send.call_args_list[0].args[0])
+        self.assertIn("-1.51%", self.send.call_args_list[1].args[0])
+
+    def test_nav_invalid_threshold_configuration_fails_without_alert(self):
+        for value in ("0", "-2", "NaN", "Infinity", "bad"):
+            with patch.dict(os.environ, {"MNT_PREMIUM_PCT": value}):
+                with patch.object(monitor, "get_mnt_nav", return_value=self.nav_value("5.00")):
+                    with self.assertRaises(ValueError):
+                        monitor.mnt_nav(self.state, DAY, self.session)
+        self.send.assert_not_called()
 
     def test_nav_next_day_alerts_again(self):
         for now in (DAY, DAY + timedelta(days=1)):
