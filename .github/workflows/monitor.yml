@@ -38,7 +38,7 @@ jobs:
           QQC_DECLINE_PCT: "2"
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          XCHP_DECLINE_PCT: "5"
+          XCHP_DECLINE_PCT: "6"
           TZ: America/Toronto
           # Percent magnitudes; alerts are strictly above/below these thresholds.
           MNT_PREMIUM_PCT: "3"
