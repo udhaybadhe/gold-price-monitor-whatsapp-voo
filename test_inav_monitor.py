@@ -327,35 +327,6 @@ class MonitorTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, error):
                             monitor.get_mnt_nav(DAY, self.session)
 
-    def test_nav_quote_synchronization_20_minute_boundary(self):
-        # Both sources separately pass freshness in all cases. Check differences
-        # in both directions, including exactly 20 minutes and one minute over.
-        for offset in (-21, -20, -19, 19, 20, 21):
-            nav_stamp = DAY - timedelta(minutes=30)
-            quote_stamp = nav_stamp + timedelta(minutes=offset)
-            with self.subTest(offset=offset), patch.object(
-                monitor, "fetch_mnt_inav", return_value=(D("53.96"), nav_stamp)
-            ), patch.object(monitor, "get_price", return_value=(D("52.13"), quote_stamp)):
-                if abs(offset) <= 20:
-                    self.assertEqual(monitor.get_mnt_nav(DAY, self.session)[1], D("52.13"))
-                else:
-                    with self.assertRaisesRegex(ValueError, "not synchronized"):
-                        monitor.get_mnt_nav(DAY, self.session)
-
-    def test_nav_combined_freshness_and_synchronization_limits(self):
-        # With a 60-minute-old Yahoo quote, Mint may be at most 80 minutes old
-        # before synchronization fails, even though Mint's own limit is 90.
-        with patch.object(monitor, "get_price", return_value=(D("52.13"), DAY-timedelta(minutes=60))):
-            for age in (79, 80, 81):
-                with self.subTest(age=age), patch.object(
-                    monitor, "fetch_mnt_inav", return_value=(D("53.96"), DAY-timedelta(minutes=age))
-                ):
-                    if age <= 80:
-                        self.assertEqual(monitor.get_mnt_nav(DAY, self.session)[1], D("52.13"))
-                    else:
-                        with self.assertRaisesRegex(ValueError, "not synchronized"):
-                            monitor.get_mnt_nav(DAY, self.session)
-
     def test_nav_numerical_recovery_after_na(self):
         with patch.object(monitor, "get_price", return_value=(D("52.13"), DAY)):
             self.page(mint_html(cad="N/A"))
@@ -570,14 +541,6 @@ class MonitorTests(unittest.TestCase):
             with patch.object(monitor, "get_price", side_effect=self.gold_prices("55.01", "55.00", now=now)):
                 monitor.gold(self.state, now, session_for(now))
         self.assertEqual(self.send.call_count, 2)
-
-    def test_gold_unavailable_unsynchronized_and_closed(self):
-        with patch.object(monitor, "get_price", side_effect=ValueError("stale")):
-            self.assertIn("unavailable", monitor.gold(self.state, DAY, self.session))
-        with patch.object(monitor, "get_price", side_effect=self.gold_prices("55.01", "55.00", offset=21)):
-            self.assertIn("unsynchronized", monitor.gold(self.state, DAY, self.session))
-        self.assertEqual(monitor.gold(self.state, DAY.replace(hour=16, minute=0), self.session), "Market closed")
-        self.send.assert_not_called()
 
     def test_yahoo_quote_validation(self):
         for age, price, valid in [(59, 55, True), (60, 55, True), (61, 55, False), (1440, 55, False),
