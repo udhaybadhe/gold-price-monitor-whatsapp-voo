@@ -133,6 +133,42 @@ class MonitorTests(unittest.TestCase):
             with self.subTest(payload=payload), self.assertRaises(ValueError):
                 monitor.extract_mnt_inav_json(payload)
 
+    def test_live_notification_shows_na_for_missing_cad_inav(self):
+        from test_inav_live import live_nav_test
+        for payload in ({"intradayAlt": None}, {}, {"intradayAlt": {"etrPrice": None}},
+                        {"intradayAlt": {"etrPrice": "N/A"}}):
+            with self.subTest(payload=payload):
+                self.api(payload)
+                self.send.reset_mock()
+                live_nav_test()
+                self.send.assert_called_once()
+                message = self.send.call_args.args[0]
+                self.assertIn("Mint iNAV: <b>N/A</b>", message)
+                self.assertIn("Reason: Mint CAD", message)
+                self.assertNotIn("Premium/Discount:", message)
+                self.assertIn("TEST ONLY — state.json unchanged.", message)
+                self.save.assert_not_called()
+
+    def test_live_notification_does_not_show_na_for_invalid_timestamp(self):
+        from test_inav_live import live_nav_test
+        self.api({"intradayAlt": {"etrPrice": 53.17, "date": None}})
+        live_nav_test()
+        message = self.send.call_args.args[0]
+        self.assertNotIn("Mint iNAV: <b>N/A</b>", message)
+        self.assertIn("Reason: Mint iNAV timestamp unavailable", message)
+        self.save.assert_not_called()
+
+    def test_live_notification_preserves_numeric_inav_when_comparison_fails(self):
+        from test_inav_live import live_nav_test
+        self.api({"intradayAlt": {"etrPrice": 53.17, "date": DAY.isoformat()}})
+        with patch.object(monitor, "market_session", side_effect=ValueError("session unavailable")):
+            live_nav_test()
+        message = self.send.call_args.args[0]
+        self.assertIn("Mint iNAV: <b>$53.17</b> CAD", message)
+        self.assertNotIn("Mint iNAV: <b>N/A</b>", message)
+        self.assertIn("Reason: session unavailable", message)
+        self.save.assert_not_called()
+
     def test_api_rejects_missing_or_unverified_timestamps(self):
         for stamp in (None, "", "N/A", "2026-12-29", "2026-12-29T15:11:37"):
             with self.subTest(stamp=stamp), self.assertRaises(ValueError):
