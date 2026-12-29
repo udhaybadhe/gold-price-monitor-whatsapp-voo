@@ -13,16 +13,14 @@ def live_nav_test():
 
     lines = ["🧪 <b>MNT iNAV LIVE TEST</b>", ""]
     now = datetime.now(monitor.TIMEZONE)
+    nav_data = None
+    quote = None
 
     try:
         # Always display the fetched iNAV and whether its age is known.
         nav_data = monitor.fetch_mnt_inav()
         nav, stamp = nav_data
         lines.append(f"Mint iNAV: <b>${nav:.2f}</b> CAD")
-        if stamp is None:
-            lines.append("iNAV timestamp unavailable (age unverified).")
-        else:
-            lines.append(f"iNAV quote: {stamp:%Y-%m-%d %I:%M %p} ET")
 
         session = monitor.market_session(now)
         if session.empty or not (
@@ -35,13 +33,23 @@ def live_nav_test():
             )
             lines.extend([
                 f"MNT Price: <b>${price:.2f}</b> CAD",
-                f"Premium/Discount: <b>{percentage:+.2f}%</b>",
-                f"MNT quote: {quote:%Y-%m-%d %I:%M %p} ET"
+                f"Premium/Discount: <b>{percentage:+.2f}%</b>"
             ])
     except Exception as exc:
+        if nav_data is None:
+            lines.append("Mint iNAV: <b>N/A</b>")
         lines.append("⚠️ Could not calculate a valid intraday comparison.")
         reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
         lines.append(f"Reason: {escape(reason)}")
+
+    # Display source timestamps together, below the comparison or diagnostic.
+    if nav_data is not None:
+        if stamp is None:
+            lines.append("iNAV timestamp unavailable (age unverified).")
+        else:
+            lines.append(f"iNAV quote: {stamp:%Y-%m-%d %I:%M %p} ET")
+    if quote is not None:
+        lines.append(f"MNT quote: {quote:%Y-%m-%d %I:%M %p} ET")
 
     lines.extend([
         "",
