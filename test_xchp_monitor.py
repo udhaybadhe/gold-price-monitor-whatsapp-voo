@@ -8,6 +8,9 @@ from test_inav_monitor import DAY, monitor, session_for
 
 
 class XCHPIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(monitor, "log_remaining_etf_prices"))
+
     def test_main_uses_yaml_threshold(self):
         state = {}
         session = session_for(DAY)

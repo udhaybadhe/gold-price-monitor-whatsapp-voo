@@ -244,8 +244,6 @@ def get_price(symbol):
         str(data["Close"].iloc[-1])
     ).quantize(Decimal("0.01"))
 
-    print(f"{symbol}: ${price} at {timestamp}")
-
     if timestamp.date() != now.date():
         raise ValueError(
             f"No current trading day data for {symbol}"
@@ -264,6 +262,7 @@ def get_price(symbol):
     if not price.is_finite() or price <= 0:
         raise ValueError(f"Invalid price for {symbol}")
 
+    print(f"{symbol}: ${price} at {timestamp}")
     return price, timestamp
 
 
@@ -1039,6 +1038,22 @@ def report(state, now, session, gold_status, mnt_nav_status):
     save_state(state)
 
 
+def log_remaining_etf_prices(now, session, quote_cache, vfv_report_sent):
+    """Log QQC and VFV each open-market run without changing alerts or CSVs."""
+    if not session.iloc[0]["market_open"] <= now < session.iloc[0]["market_close"]:
+        return
+
+    for symbol in ("QQC.TO", VFV_SYMBOL):
+        # get_price already logged the quote if a QQC alert check fetched it
+        # or if the intraday VFV report successfully completed this run.
+        if symbol in quote_cache or (symbol == VFV_SYMBOL and vfv_report_sent):
+            continue
+        try:
+            get_price(symbol)
+        except Exception as exc:
+            print(f"{symbol}: price unavailable ({type(exc).__name__})")
+
+
 # =====================================
 # MAIN EXECUTION
 # =====================================
@@ -1176,6 +1191,7 @@ def main():
             errors.append(f"{name.lower()}_increase")
 
     # VFV report at 12:00 PM (retry on later runs if needed)
+    prior_vfv_report = state.get("vfv_report_last_sent")
     try:
 
         report(
@@ -1191,6 +1207,11 @@ def main():
         print(f"Report failed: {type(exc).__name__}")
 
         errors.append("report")
+
+    log_remaining_etf_prices(
+        now, session, etf_quote_cache,
+        state.get("vfv_report_last_sent") != prior_vfv_report
+    )
 
     try:
         history.persist()
