@@ -35,7 +35,7 @@ jobs:
       - name: Monitor prices
         id: monitor
         env:
-          QQC_ALERT_ENABLED: "true"
+          QQC_ALERT_ENABLED: "false"
           QQC_DECLINE_PCT: "0.3"
           QQC_INCREASE_ALERT_ENABLED: "true"
           QQC_INCREASE_PCT: "0.3"
@@ -48,7 +48,7 @@ jobs:
           TZ: America/Toronto
           # Percent magnitudes; alerts are strictly above/below these thresholds.
           GOLD_CROSSOVER_ALERT_ENABLED: "true"
-          MNT_NAV_ALERT_ENABLED: "true"
+          MNT_NAV_ALERT_ENABLED: "false"
           MNT_PREMIUM_PCT: "4"
           MNT_DISCOUNT_PCT: "3"
         run: python monitor.py
