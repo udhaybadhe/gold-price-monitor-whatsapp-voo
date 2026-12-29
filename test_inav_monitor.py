@@ -75,6 +75,7 @@ def mint_html(cad="$53.96", usd="$39.62", timestamp="2026-12-29 12:00 PM ET",
 
 class MonitorTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(monitor, "log_remaining_etf_prices"))
         self.state = {}
         # Standalone ETF alerts have their own offline test suite.
         self.enterContext(patch.object(monitor, "daily_decline"))
