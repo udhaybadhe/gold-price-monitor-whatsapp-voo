@@ -39,8 +39,15 @@ def live_nav_test():
                 f"MNT quote: {quote:%Y-%m-%d %I:%M %p} ET"
             ])
     except Exception as exc:
-        lines.append("⚠️ Could not calculate a valid intraday comparison.")
         reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+        # A missing CAD iNAV (including a null intradayAlt) is N/A.
+        # Do not label valid prices N/A when a later check fails.
+        if isinstance(exc, ValueError) and reason in (
+            "Mint CAD intraday iNAV data unavailable",
+            "Mint CAD iNAV value is N/A or invalid",
+        ) and len(lines) == 2:
+            lines.append("Mint iNAV: <b>N/A</b>")
+        lines.append("⚠️ Could not calculate a valid intraday comparison.")
         lines.append(f"Reason: {escape(reason)}")
 
     lines.extend([
