@@ -95,8 +95,72 @@ class MonitorTests(unittest.TestCase):
         self.enterContext(patch.object(monitor.yf, "Ticker", side_effect=AssertionError("Real Yahoo lookup blocked")))
 
     def page(self, html):
+        # Legacy HTML parser regressions: inject the parsed page as the NAV source.
+        # Production HTTP/JSON retrieval is exercised independently below.
+        self.enterContext(patch.object(monitor, "fetch_mnt_inav",
+                                     side_effect=lambda: monitor.extract_mnt_inav(html)))
+
+    def api(self, payload):
         self.fetch.side_effect = None
-        self.fetch.return_value = SimpleNamespace(text=html, raise_for_status=lambda: None)
+        self.fetch.return_value = SimpleNamespace(
+            json=lambda **kwargs: payload, raise_for_status=lambda: None
+        )
+
+    def test_api_uses_cad_inav_and_its_own_utc_timestamp(self):
+        self.api({
+            "priceAlt": {"etrPrice": 51.62, "date": "2026-12-29T14:43:00Z"},
+            "intradayAlt": {"etrPrice": D("53.17"), "date": "2026-12-29T15:11:37.2662111Z"},
+            "intradayUsd": {"etrPrice": 36.97, "date": "2026-12-29T15:11:37Z"},
+            "premiumAlt": {"etrPrice": -2.92, "date": "2026-12-29T15:11:37Z"},
+        })
+        nav, stamp = monitor.fetch_mnt_inav()
+        self.assertEqual(nav, D("53.17"))
+        self.assertEqual(stamp.isoformat(), "2026-12-29T10:11:37.266211-05:00")
+        self.fetch.assert_called_once()
+        self.assertEqual(self.fetch.call_args.args[0], monitor.MNT_INTRADAY_API_URL)
+        self.assertEqual(self.fetch.call_args.kwargs["params"], {"metalExchange": "Tsx_Gold"})
+        self.assertEqual(self.fetch.call_args.kwargs["timeout"], 20)
+
+    def test_api_rejects_bad_cad_values_without_using_usd(self):
+        for value in (None, True, "N/A", "53.17", 0, -1, float("nan"), float("inf")):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                monitor.extract_mnt_inav_json({
+                    "intradayAlt": {"etrPrice": value, "date": "2026-12-29T15:11:37Z"},
+                    "intradayUsd": {"etrPrice": 36.97, "date": "2026-12-29T15:11:37Z"},
+                })
+        for payload in (None, [], {}, {"intradayAlt": None}):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                monitor.extract_mnt_inav_json(payload)
+
+    def test_api_rejects_missing_or_unverified_timestamps(self):
+        for stamp in (None, "", "N/A", "2026-12-29", "2026-12-29T15:11:37"):
+            with self.subTest(stamp=stamp), self.assertRaises(ValueError):
+                monitor.extract_mnt_inav_json({"intradayAlt": {"etrPrice": 53.17, "date": stamp}})
+
+    def test_api_rejects_invalid_json(self):
+        self.fetch.side_effect = None
+        def invalid_json(**kwargs):
+            raise ValueError("invalid JSON")
+        self.fetch.return_value = SimpleNamespace(json=invalid_json, raise_for_status=lambda: None)
+        with self.assertRaisesRegex(ValueError, "invalid JSON"):
+            monitor.fetch_mnt_inav()
+
+    def test_api_freshness_and_recovery(self):
+        now = DAY
+        with patch.object(monitor, "get_price", return_value=(D("51.62"), now)):
+            for stamp in (None, "2026-12-28T17:30:00Z", "2026-12-29T15:59:00Z", "2026-12-29T17:32:00Z"):
+                self.api({"intradayAlt": {"etrPrice": 53.96, "date": stamp}})
+                with self.subTest(stamp=stamp), self.assertRaises(ValueError):
+                    monitor.get_mnt_nav(now, self.session)
+            self.api({"intradayAlt": {"etrPrice": 53.96, "date": "2026-12-29T17:25:00Z"}})
+            self.assertEqual(monitor.mnt_nav(self.state, now, self.session), "Operational")
+            self.assertIn("MNT NAV DISCOUNT ALERT", self.send.call_args.args[0])
+            self.assertIn("<b>$53.96</b>", self.send.call_args.args[0])
+
+    def test_default_html_format_is_mdy(self):
+        stamp = monitor.mint_inav_timestamp("as of 07/08/2026 10:06:58 AM")
+        self.assertEqual(stamp.isoformat(), "2026-07-08T10:06:58-04:00")
+        self.assertIsNone(monitor.mint_inav_timestamp("29/12/2026 10:08:43 AM"))
 
     def nav_value(self, value, now=DAY):
         nav = D("53.96")

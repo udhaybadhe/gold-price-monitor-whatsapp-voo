@@ -38,12 +38,15 @@ MAX_PRICE_AGE = 90
 MAX_TIME_DIFFERENCE = 90
 
 MNT_NAV_URL = "https://www.reserves.mint.ca/tsx_gold/investors/net-asset-value/"
+MNT_INTRADAY_API_URL = (
+    "https://www.reserves.mint.ca/umbraco/surface/Investors/GetIntraday"
+)
 NAV_FAILURE_ALERT_TIME = (12, 0)
 NAV_MAX_AGE = 90
 
-# The intraday table in the supplied screenshot appears to use DD/MM/YYYY.
-# Set to "MDY" instead if the Mint changes to month-first dates.
-MINT_INAV_DATE_ORDER = "DMY"
+# The legacy HTML parser uses the observed month-first browser format.
+# The production JSON endpoint supplies timezone-aware ISO 8601 timestamps.
+MINT_INAV_DATE_ORDER = "MDY"
 
 # True: accept numeric iNAV without a timestamp and label its age unverified.
 # False: require a verifiable iNAV timestamp no older than 90 minutes.
@@ -494,9 +497,9 @@ def mint_inav_timestamp(value):
     # Resolve ambiguous slash dates using a consistent source setting,
     # not whichever interpretation happens to equal today's date.
     slash_formats = (
-        ("%d/%m/%Y", "%d/%m/%y", "%m/%d/%Y", "%m/%d/%y")
+        ("%d/%m/%Y", "%d/%m/%y")
         if MINT_INAV_DATE_ORDER == "DMY"
-        else ("%m/%d/%Y", "%m/%d/%y", "%d/%m/%Y", "%d/%m/%y")
+        else ("%m/%d/%Y", "%m/%d/%y")
     )
     for date_fmt in slash_formats + (
         "%Y-%m-%d", "%m-%d-%Y", "%b %d, %Y", "%B %d, %Y",
@@ -594,18 +597,61 @@ def extract_mnt_inav(html):
     return nav, next(iter(timestamps), None)
 
 
+def extract_mnt_inav_json(payload):
+    """Read the CAD iNAV and its own timestamp from the Mint's Ajax response."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("intradayAlt"), dict):
+        raise ValueError("Mint CAD intraday iNAV data unavailable")
+
+    entry = payload["intradayAlt"]
+    value = entry.get("etrPrice")
+    # The Mint supplies a JSON number. Reject null, booleans, text and
+    # non-finite values instead of falling back to USD or daily NAV.
+    if type(value) not in (int, float, Decimal):
+        raise ValueError("Mint CAD iNAV value is N/A or invalid")
+    nav = Decimal(str(value))
+    if not nav.is_finite() or nav <= 0:
+        raise ValueError("Mint CAD iNAV value is N/A or invalid")
+
+    raw_time = entry.get("date")
+    if not isinstance(raw_time, str):
+        raise ValueError("Mint iNAV timestamp unavailable")
+    try:
+        timestamp = datetime.fromisoformat(raw_time.replace("Z", "+00:00"))
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            raise ValueError("Missing timezone")
+    except ValueError:
+        raise ValueError("Mint iNAV timestamp invalid") from None
+
+    return nav, timestamp.astimezone(TIMEZONE)
+
+
 def fetch_mnt_inav():
+    # The HTML table contains N/A placeholders. The Mint's own page calls
+    # this JSON endpoint and binds intradayAlt to the MNT ($CDN) iNAV cell.
     try:
         response = requests.get(
-            MNT_NAV_URL,
-            headers={"Accept": "text/html", "Cache-Control": "no-cache"},
+            MNT_INTRADAY_API_URL,
+            params={"metalExchange": "Tsx_Gold"},
+            headers={
+                "Accept": "application/json",
+                "Cache-Control": "no-cache",
+                "X-Requested-With": "XMLHttpRequest",
+                "Referer": MNT_NAV_URL,
+            },
             timeout=20
         )
         response.raise_for_status()
     except requests.RequestException:
         raise ValueError("Mint iNAV website unavailable") from None
 
-    return extract_mnt_inav(response.text)
+    try:
+        payload = response.json(parse_float=Decimal)
+    except ValueError:
+        raise ValueError("Mint iNAV API returned invalid JSON") from None
+
+    nav, timestamp = extract_mnt_inav_json(payload)
+    print(f"Mint CAD iNAV: ${nav:.2f} at {timestamp.isoformat()}")
+    return nav, timestamp
 
 
 def calculate_nav_difference(price, nav):
