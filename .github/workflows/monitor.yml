@@ -42,9 +42,9 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           XCHP_ALERT_ENABLED: "true"
-          XCHP_DECLINE_PCT: "0.5"
+          XCHP_DECLINE_PCT: "0.4"
           XCHP_INCREASE_ALERT_ENABLED: "true"
-          XCHP_INCREASE_PCT: "0.5"
+          XCHP_INCREASE_PCT: "0.4"
           TZ: America/Toronto
           # Percent magnitudes; alerts are strictly above/below these thresholds.
           GOLD_CROSSOVER_ALERT_ENABLED: "true"
