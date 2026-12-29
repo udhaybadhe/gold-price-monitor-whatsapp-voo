@@ -292,43 +292,83 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("<b>$53.96</b>",msg)
 
     def test_nav_validating_mint_timestamp_90_minute_boundary(self):
-        for age, accepted in [(15,True),(90,True),(91,False),(1440,False),(-2,False)]:
-            with self.subTest(age=age), patch.object(
-                monitor,"fetch_mnt_inav",return_value=(D("53.96"),DAY-timedelta(minutes=age))
-            ), patch.object(monitor,"get_price",return_value=(D("52.13"),DAY)), patch.object(
-                monitor,"NAV_ALLOW_UNVERIFIED_AGE",True
-            ):
-                if accepted:
-                    self.assertEqual(monitor.get_mnt_nav(DAY,self.session)[1],D("52.13"))
-                else:
-                    with self.assertRaises(ValueError):
-                        monitor.get_mnt_nav(DAY,self.session)
-
-    def test_nav_yahoo_90_minute_boundary(self):
-        with patch.object(monitor,"fetch_mnt_inav",return_value=(D("53.96"),DAY)):
-            for age, accepted in [(90,True),(91,False),(1440,False),(-2,False)]:
-                with patch.object(monitor,"get_price",return_value=(D("52.13"),DAY-timedelta(minutes=age))):
-                    if accepted:
-                        self.assertEqual(monitor.get_mnt_nav(DAY,self.session)[1],D("52.13"))
+        # Mint retains its own 90-minute limit. Isolate that guard from Yahoo's
+        # shorter freshness limit by using synchronized quotes in this test only.
+        with patch.object(monitor, "MAX_PRICE_AGE", 91), patch.object(
+            monitor, "NAV_ALLOW_UNVERIFIED_AGE", True
+        ):
+            for age, error in [
+                (89, None), (90, None), (91, "older than 90"),
+                (1440, "another trading day"), (-2, "Invalid Mint iNAV timestamp"),
+            ]:
+                stamp = DAY - timedelta(minutes=age)
+                with self.subTest(age=age), patch.object(
+                    monitor, "fetch_mnt_inav", return_value=(D("53.96"), stamp)
+                ), patch.object(monitor, "get_price", return_value=(D("52.13"), stamp)):
+                    if error is None:
+                        self.assertEqual(monitor.get_mnt_nav(DAY, self.session)[1], D("52.13"))
                     else:
-                        with self.assertRaises(ValueError):
-                            monitor.get_mnt_nav(DAY,self.session)
+                        with self.assertRaisesRegex(ValueError, error):
+                            monitor.get_mnt_nav(DAY, self.session)
 
-    def test_nav_unsynchronized_quote_rejection(self):
-        with patch.object(monitor,"fetch_mnt_inav",return_value=(D("53.96"),DAY-timedelta(minutes=90))), patch.object(
-            monitor,"get_price",return_value=(D("52.13"),DAY+timedelta(minutes=1))
-        ), self.assertRaisesRegex(ValueError,"not synchronized"):
-            monitor.get_mnt_nav(DAY,self.session)
+    def test_nav_yahoo_60_minute_boundary(self):
+        # Keep iNAV fresh and synchronized so only the Yahoo guard is tested.
+        with patch.object(monitor, "fetch_mnt_inav", return_value=(D("53.96"), DAY-timedelta(minutes=60))):
+            for age, error in [
+                (59, None), (60, None), (61, "older than the freshness limit"),
+                (1440, "another trading day"), (-2, "timestamp is invalid"),
+            ]:
+                with self.subTest(age=age), patch.object(
+                    monitor, "get_price", return_value=(D("52.13"), DAY-timedelta(minutes=age))
+                ):
+                    if error is None:
+                        self.assertEqual(monitor.get_mnt_nav(DAY, self.session)[1], D("52.13"))
+                    else:
+                        with self.assertRaisesRegex(ValueError, error):
+                            monitor.get_mnt_nav(DAY, self.session)
+
+    def test_nav_quote_synchronization_20_minute_boundary(self):
+        # Both sources separately pass freshness in all cases. Check differences
+        # in both directions, including exactly 20 minutes and one minute over.
+        for offset in (-21, -20, -19, 19, 20, 21):
+            nav_stamp = DAY - timedelta(minutes=30)
+            quote_stamp = nav_stamp + timedelta(minutes=offset)
+            with self.subTest(offset=offset), patch.object(
+                monitor, "fetch_mnt_inav", return_value=(D("53.96"), nav_stamp)
+            ), patch.object(monitor, "get_price", return_value=(D("52.13"), quote_stamp)):
+                if abs(offset) <= 20:
+                    self.assertEqual(monitor.get_mnt_nav(DAY, self.session)[1], D("52.13"))
+                else:
+                    with self.assertRaisesRegex(ValueError, "not synchronized"):
+                        monitor.get_mnt_nav(DAY, self.session)
+
+    def test_nav_combined_freshness_and_synchronization_limits(self):
+        # With a 60-minute-old Yahoo quote, Mint may be at most 80 minutes old
+        # before synchronization fails, even though Mint's own limit is 90.
+        with patch.object(monitor, "get_price", return_value=(D("52.13"), DAY-timedelta(minutes=60))):
+            for age in (79, 80, 81):
+                with self.subTest(age=age), patch.object(
+                    monitor, "fetch_mnt_inav", return_value=(D("53.96"), DAY-timedelta(minutes=age))
+                ):
+                    if age <= 80:
+                        self.assertEqual(monitor.get_mnt_nav(DAY, self.session)[1], D("52.13"))
+                    else:
+                        with self.assertRaisesRegex(ValueError, "not synchronized"):
+                            monitor.get_mnt_nav(DAY, self.session)
 
     def test_nav_numerical_recovery_after_na(self):
-        with patch.object(monitor,"get_price",return_value=(D("52.13"),DAY)):
+        with patch.object(monitor, "get_price", return_value=(D("52.13"), DAY)):
             self.page(mint_html(cad="N/A"))
-            monitor.mnt_nav(self.state,DAY,self.session)
-            self.page(mint_html(cad="$53.96"))
-            monitor.mnt_nav(self.state,DAY+timedelta(minutes=15),self.session)
-        self.assertEqual(self.send.call_count,2)
-        self.assertIn("unavailable",self.send.call_args_list[0].args[0])
-        self.assertIn("MNT NAV DISCOUNT ALERT",self.send.call_args_list[1].args[0])
+            monitor.mnt_nav(self.state, DAY, self.session)
+        # The next run receives fresh, synchronized quotes rather than the
+        # previous run's 30-minute timestamp gap.
+        retry = DAY + timedelta(minutes=15)
+        self.page(mint_html(cad="$53.96", timestamp="2026-12-29 12:40 PM ET"))
+        with patch.object(monitor, "get_price", return_value=(D("52.13"), retry)):
+            self.assertEqual(monitor.mnt_nav(self.state, retry, self.session), "Operational")
+        self.assertEqual(self.send.call_count, 2)
+        self.assertIn("unavailable", self.send.call_args_list[0].args[0])
+        self.assertIn("MNT NAV DISCOUNT ALERT", self.send.call_args_list[1].args[0])
 
     def test_nav_yahoo_fetch_exception_retries(self):
         self.page(mint_html())
@@ -534,13 +574,13 @@ class MonitorTests(unittest.TestCase):
     def test_gold_unavailable_unsynchronized_and_closed(self):
         with patch.object(monitor, "get_price", side_effect=ValueError("stale")):
             self.assertIn("unavailable", monitor.gold(self.state, DAY, self.session))
-        with patch.object(monitor, "get_price", side_effect=self.gold_prices("55.01", "55.00", offset=91)):
+        with patch.object(monitor, "get_price", side_effect=self.gold_prices("55.01", "55.00", offset=21)):
             self.assertIn("unsynchronized", monitor.gold(self.state, DAY, self.session))
         self.assertEqual(monitor.gold(self.state, DAY.replace(hour=16, minute=0), self.session), "Market closed")
         self.send.assert_not_called()
 
     def test_yahoo_quote_validation(self):
-        for age, price, valid in [(90, 55, True), (91, 55, False), (1440, 55, False),
+        for age, price, valid in [(59, 55, True), (60, 55, True), (61, 55, False), (1440, 55, False),
                                   (-2, 55, False), (1, 0, False)]:
             with self.subTest(age=age, price=price):
                 stamp = DAY - timedelta(minutes=age)
