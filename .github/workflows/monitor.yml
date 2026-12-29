@@ -36,15 +36,15 @@ jobs:
         id: monitor
         env:
           QQC_ALERT_ENABLED: "true"
-          QQC_DECLINE_PCT: "0.5"
+          QQC_DECLINE_PCT: "0.3"
           QQC_INCREASE_ALERT_ENABLED: "true"
-          QQC_INCREASE_PCT: "0.5"
+          QQC_INCREASE_PCT: "0.3"
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           XCHP_ALERT_ENABLED: "true"
-          XCHP_DECLINE_PCT: "1"
+          XCHP_DECLINE_PCT: "0.5"
           XCHP_INCREASE_ALERT_ENABLED: "true"
-          XCHP_INCREASE_PCT: "1"
+          XCHP_INCREASE_PCT: "0.5"
           TZ: America/Toronto
           # Percent magnitudes; alerts are strictly above/below these thresholds.
           GOLD_CROSSOVER_ALERT_ENABLED: "true"
