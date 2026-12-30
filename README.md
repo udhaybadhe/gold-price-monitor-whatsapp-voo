@@ -42,7 +42,7 @@ A valid observation is stored even if no threshold alert is due or a Telegram de
 
 - Run offline regression tests locally with `python -m unittest discover -v -p 'test_*monitor.py'` after installing `requirements.txt`. These tests mock market data, Telegram and state writes; no real credentials are needed.
 - **Unit Tests:** automatically runs state validation and the offline tests on pull requests and relevant pushes to master; it can also be dispatched manually.
-- **Test All Notifications:** manually sends 17 labeled sample messages using simulated data, fixed test-only threshold fixtures and the actual notification code; does not change state.
+- **Test All Notifications:** manually sends 17 labeled sample messages using simulated data, fixed test-only threshold fixtures and the actual notification code; does not change state. Select `health` in the manual workflow input to send only one combined VFV/QQC health sample, or `all` (default) for all 17.
 - **Test iNav Live:** manually sends one real-data diagnostic. Use during trading hours to verify live Mint and Yahoo Finance comparison. A holiday or unavailable-data diagnostic is not proof of a valid live comparison.
 - **Test Cron:** manually sends four Telegram connectivity messages at five-minute intervals.
 

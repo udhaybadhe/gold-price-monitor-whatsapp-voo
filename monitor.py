@@ -947,7 +947,7 @@ def vfv_health(now, session):
     drawdown, _, _, quote_label = etf_drawdown(VFV_SYMBOL, now, session)
     meter, status = health_meter(drawdown)
     return (
-        "🇺🇸 <b>VFV — S&amp;P 500</b>\n\n"
+        "🇺🇸 <b>VFV — S&amp;P 500</b>\n"
         f"📉 Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
         f"{'✅' if status == 'NORMAL' else '⚠️'} Status: <b>{status}</b>\n"
@@ -1004,14 +1004,14 @@ def qqc_health(now, session):
     except Exception as exc:
         print(f"QQC health check unavailable: {type(exc).__name__}")
         return (
-            "💻 <b>QQC — NASDAQ 100</b>\n\n"
+            "💻 <b>QQC — NASDAQ 100</b>\n"
             "⚠️ QQC data unavailable.\n"
             "Drawdown could not be verified."
         )
 
     meter, status = health_meter(drawdown)
     return (
-        "💻 <b>QQC — NASDAQ 100</b>\n\n"
+        "💻 <b>QQC — NASDAQ 100</b>\n"
         f"📉 Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
         f"{'✅' if status == 'NORMAL' else '⚠️'} Status: <b>{status}</b>\n"
@@ -1114,7 +1114,7 @@ def report(state, now, session, gold_status, mnt_nav_status):
         if state.get("vfv_fail_alert_sent") != slot:
 
             message = (
-                "🇺🇸 <b>VFV — S&amp;P 500</b>\n\n"
+                "🇺🇸 <b>VFV — S&amp;P 500</b>\n"
                 "⚠️ VFV data unavailable.\n"
                 "Drawdown could not be verified.\n"
                 "Will retry on the next run."
