@@ -45,7 +45,7 @@ def daily_increase(symbol, threshold, state, now, session, **kwargs):
 
 def _daily_move(symbol, threshold, state, now, session, *, direction,
                 get_price, ticker_factory, calendar_factory, send, save,
-                max_price_age=90, quote_cache=None):
+                max_price_age=90, quote_cache=None, clock=None):
     market_open = session.iloc[0]["market_open"]
     market_close = session.iloc[0]["market_close"]
     if not market_open <= now < market_close:
@@ -67,10 +67,11 @@ def _daily_move(symbol, threshold, state, now, session, *, direction,
             price, timestamp = get_price(symbol)
         if not price.is_finite() or price <= 0 or close <= 0:
             raise ValueError("Invalid price")
+        checked_at = clock() if clock is not None else now
         if (timestamp.date() != now.date()
                 or not market_open <= timestamp <= market_close
-                or timestamp > now + timedelta(minutes=1)
-                or now - timestamp > timedelta(minutes=max_price_age)):
+                or timestamp > checked_at + timedelta(minutes=1)
+                or checked_at - timestamp > timedelta(minutes=max_price_age)):
             raise ValueError("Stale or invalid intraday quote")
         if quote_cache is not None:
             quote_cache[symbol] = (close, price, timestamp)

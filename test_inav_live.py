@@ -31,7 +31,8 @@ def live_nav_test():
             lines.append("Market closed — no valid intraday comparison.")
         else:
             percentage, price, nav, stamp, quote = monitor.get_mnt_nav(
-                now, session, nav_data=nav_data
+                now, session, nav_data=nav_data,
+                clock=lambda: datetime.now(monitor.TIMEZONE)
             )
             lines.extend([
                 f"MNT Price: <b>${price:.2f}</b> CAD",
@@ -64,3 +65,4 @@ def live_nav_test():
 
 if __name__ == "__main__":
     live_nav_test()
+

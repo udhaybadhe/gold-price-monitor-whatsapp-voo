@@ -367,6 +367,55 @@ class MonitorTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, error):
                             monitor.get_mnt_nav(DAY, self.session)
 
+    def test_live_clock_accepts_quotes_created_during_slow_fetch(self):
+        stamp = DAY + timedelta(minutes=2)
+        with patch.object(monitor, "fetch_mnt_inav", return_value=(D("53.96"), stamp)), patch.object(
+            monitor, "get_price", return_value=(D("52.13"), stamp)
+        ):
+            result = monitor.get_mnt_nav(DAY, self.session, clock=lambda: stamp)
+        self.assertEqual(result[3:], (stamp, stamp))
+
+    def test_live_clock_rechecks_inav_age_after_yahoo_fetch(self):
+        stamp = DAY - timedelta(minutes=59)
+        checked = iter((DAY, DAY + timedelta(minutes=2)))
+        with patch.object(monitor, "fetch_mnt_inav", return_value=(D("53.96"), stamp)), patch.object(
+            monitor, "get_price", return_value=(D("52.13"), DAY)
+        ), self.assertRaisesRegex(ValueError, "older than 60"):
+            monitor.get_mnt_nav(DAY, self.session, clock=lambda: next(checked))
+
+    def test_gold_rejects_preopen_and_postclose_quotes(self):
+        history = price_history.RunPriceHistory(DAY)
+        for now, stamp in (
+            (DAY.replace(hour=9, minute=35), DAY.replace(hour=9, minute=25)),
+            (DAY.replace(hour=15, minute=59), DAY.replace(hour=16, minute=1)),
+        ):
+            with self.subTest(stamp=stamp), patch.object(monitor, "get_price", side_effect=[
+                (D("55.01"), stamp), (D("55.00"), now)
+            ]):
+                result = monitor.gold(self.state, now, session_for(now), history)
+                self.assertEqual(result, "Skipped - stale or unavailable quotes")
+                self.assertEqual(history.gold_row["status"], "MNT_UNAVAILABLE")
+                self.assertIn("outside the trading session", history.gold_row["reason"])
+        self.send.assert_not_called()
+
+    def test_gold_rechecks_age_after_second_fetch(self):
+        history = price_history.RunPriceHistory(DAY)
+        stamp = DAY - timedelta(minutes=59)
+        with patch.object(monitor, "get_price", side_effect=[
+            (D("55.01"), stamp), (D("55.00"), DAY)
+        ]):
+            result = monitor.gold(self.state, DAY, self.session, history,
+                                  clock=lambda: DAY + timedelta(minutes=2))
+        self.assertEqual(result, monitor.WAITING_FOR_QUOTES)
+        self.assertEqual(history.gold_row["status"], "STALE_MNT")
+        self.send.assert_not_called()
+
+    def test_report_price_rejects_quote_outside_session(self):
+        now = DAY.replace(hour=9, minute=35)
+        with patch.object(monitor, "get_price", return_value=(D("100"), now - timedelta(minutes=10))):
+            with self.assertRaisesRegex(ValueError, "outside the trading session"):
+                monitor.report_price("VFV.TO", now, session_for(now))
+
     def test_nav_numerical_recovery_after_na(self):
         with patch.object(monitor, "get_price", return_value=(D("52.13"), DAY)):
             self.page(mint_html(cad="N/A"))
@@ -1360,6 +1409,18 @@ class StateTests(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 with self.assertRaisesRegex(RuntimeError, "Invalid state.json field"):
                     monitor.validate_state(invalid)
+
+    def test_future_state_dates_rejected_without_reset(self):
+        for state in (
+            {"vfv_report_last_sent": "2099-01-01 12:00"},
+            {"vfv_report_last_sent": "2026-12-29 13:00"},
+            {"vfv_fail_alert_sent": "2026-12-30"},
+            {"gold_alert_last_sent": "2026-12-30"},
+        ):
+            with self.subTest(state=state), self.assertRaisesRegex(RuntimeError, "Invalid state.json field"):
+                monitor.validate_state(state, now=DAY)
+        monitor.validate_state({"vfv_report_last_sent": "2026-12-29 12:00",
+                                "gold_alert_last_sent": "2026-12-29"}, now=DAY)
 
     def test_legacy_and_current_state_fields_preserved(self):
         state = {

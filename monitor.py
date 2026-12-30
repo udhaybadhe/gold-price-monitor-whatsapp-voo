@@ -126,8 +126,9 @@ def load_state():
     }
 
 
-def validate_state(state):
-    """Fail safely on malformed state; preserve legacy and unknown keys."""
+def validate_state(state, now=None):
+    """Fail safely on malformed or future-dated state; preserve legacy keys."""
+    now = datetime.now(TIMEZONE) if now is None else now
     def invalid(field):
         raise RuntimeError(
             f"Invalid state.json field: {field}. Restore the last valid state; "
@@ -181,7 +182,13 @@ def validate_state(state):
         formats = ("%Y-%m-%d", "%Y-%m-%d %H:%M") if key in slot_keys else ("%Y-%m-%d",)
         for fmt in formats:
             try:
-                if datetime.strptime(value, fmt).strftime(fmt) == value:
+                parsed = datetime.strptime(value, fmt)
+                if parsed.strftime(fmt) == value:
+                    if parsed.date() > now.date() or (
+                        fmt == "%Y-%m-%d %H:%M"
+                        and parsed.replace(tzinfo=TIMEZONE) > now
+                    ):
+                        invalid(key)
                     break
             except ValueError:
                 continue
@@ -326,6 +333,8 @@ def report_price(symbol, now, session):
         return price, "Session close"
 
     price, timestamp = get_price(symbol)
+    if not session.iloc[0]["market_open"] <= timestamp <= market_close:
+        raise ValueError(f"{symbol} quote is outside the trading session")
 
     return price, timestamp.strftime("%I:%M %p ET")
 
@@ -334,7 +343,7 @@ def report_price(symbol, now, session):
 # GOLD CROSSOVER MONITOR
 # =====================================
 
-def gold(state, now, session, history=None):
+def gold(state, now, session, history=None, *, clock=None):
 
     print("\nChecking MNT vs ZGLD...")
 
@@ -347,6 +356,24 @@ def gold(state, now, session, history=None):
 
     mnt, mnt_time, mnt_error = read_price_observation(GOLD_SYMBOL_1)
     zgld, zgld_time, zgld_error = read_price_observation(GOLD_SYMBOL_2)
+
+    # Recheck both observations together after the slower source returns.
+    # The supplied run time remains the session/notification reference.
+    checked_at = clock() if clock is not None else now
+
+    def check_quote(symbol, price, stamp, error):
+        if error is not None:
+            return error
+        if not market_open_time <= stamp <= market_close_time:
+            return ValueError(f"{symbol} quote is outside the trading session")
+        if stamp > checked_at + timedelta(minutes=1):
+            return ValueError(f"Invalid quote timestamp for {symbol}")
+        if checked_at - stamp > timedelta(minutes=MAX_PRICE_AGE):
+            return StalePrice(symbol, price, stamp)
+        return None
+
+    mnt_error = check_quote(GOLD_SYMBOL_1, mnt, mnt_time, mnt_error)
+    zgld_error = check_quote(GOLD_SYMBOL_2, zgld, zgld_time, zgld_error)
 
     if mnt_error is not None or zgld_error is not None:
         # Prefer genuine data failures over a silent stale-MNT retry.
@@ -697,12 +724,13 @@ def calculate_nav_difference(price, nav):
     return (price - nav) / nav * Decimal("100")
 
 
-def get_mnt_nav(now, session, nav_data=None, history=None):
+def get_mnt_nav(now, session, nav_data=None, history=None, *, clock=None):
     nav = nav_time = None
     nav_error = None
     nav_status = "INAV_UNAVAILABLE"
     try:
         nav, nav_time = fetch_mnt_inav() if nav_data is None else nav_data
+        checked_at = clock() if clock is not None else now
 
         if nav_time is None:
             if not NAV_ALLOW_UNVERIFIED_AGE:
@@ -711,10 +739,10 @@ def get_mnt_nav(now, session, nav_data=None, history=None):
         else:
             if nav_time.date() != now.date():
                 raise ValueError("Mint iNAV is from another trading day")
-            if now - nav_time > timedelta(minutes=NAV_MAX_AGE):
+            if checked_at - nav_time > timedelta(minutes=NAV_MAX_AGE):
                 nav_status = "STALE_INAV"
                 raise ValueError(f"Mint iNAV is older than {NAV_MAX_AGE} minutes")
-            if nav_time > now + timedelta(minutes=1):
+            if nav_time > checked_at + timedelta(minutes=1):
                 raise ValueError("Invalid Mint iNAV timestamp")
             if not session.iloc[0]["market_open"] <= nav_time <= session.iloc[0]["market_close"]:
                 raise ValueError("Mint iNAV timestamp is outside the trading session")
@@ -726,15 +754,20 @@ def get_mnt_nav(now, session, nav_data=None, history=None):
     # In production history runs, try both sources independently so a missing
     # or stale observation does not prevent logging the other available price.
     price, quote_time, price_error = read_price_observation(GOLD_SYMBOL_1)
+    checked_at = clock() if clock is not None else now
+    # A previously fresh iNAV may have expired while waiting for Yahoo.
+    if nav_error is None and nav_time is not None and checked_at - nav_time > timedelta(minutes=NAV_MAX_AGE):
+        nav_status = "STALE_INAV"
+        nav_error = ValueError(f"Mint iNAV is older than {NAV_MAX_AGE} minutes")
     if price_error is None:
         try:
             if quote_time.date() != now.date():
                 raise ValueError("MNT quote is from another trading day")
-            if quote_time > now + timedelta(minutes=1):
+            if quote_time > checked_at + timedelta(minutes=1):
                 raise ValueError("MNT quote timestamp is invalid")
             if not session.iloc[0]["market_open"] <= quote_time <= session.iloc[0]["market_close"]:
                 raise ValueError("MNT quote is outside the trading session")
-            if now - quote_time > timedelta(minutes=MAX_PRICE_AGE):
+            if checked_at - quote_time > timedelta(minutes=MAX_PRICE_AGE):
                 raise QuoteWaiting("MNT quote is older than the freshness limit")
         except ValueError as exc:
             price_error = exc
@@ -764,7 +797,7 @@ def get_mnt_nav(now, session, nav_data=None, history=None):
     return premium, price, nav, nav_time, quote_time
 
 
-def mnt_nav(state, now, session, history=None):
+def mnt_nav(state, now, session, history=None, *, clock=None):
     print("Checking MNT price against Mint CAD iNAV...")
 
     market_open_time = session.iloc[0]["market_open"]
@@ -782,10 +815,9 @@ def mnt_nav(state, now, session, history=None):
     # Continue checking even if both threshold alerts were sent already:
     # the VFV report needs the actual health of this cycle's NAV check.
     try:
-        if history is None:
-            premium, price, nav, nav_time, quote_time = get_mnt_nav(now, session)
-        else:
-            premium, price, nav, nav_time, quote_time = get_mnt_nav(now, session, history=history)
+        premium, price, nav, nav_time, quote_time = get_mnt_nav(
+            now, session, history=history, clock=clock
+        )
 
     except QuoteWaiting as exc:
         if history is not None and history.nav_row is None:
@@ -1207,7 +1239,10 @@ def run_weekly_health(state, now, enabled, results=None):
 
 def main():
 
-    now = datetime.now(TIMEZONE)
+    def live_clock():
+        return datetime.now(TIMEZONE)
+
+    now = live_clock()
 
     print(f"Monitor started: {now}")
 
@@ -1274,7 +1309,7 @@ def main():
                 state, now, session, get_price=get_price,
                 ticker_factory=yf.Ticker, calendar_factory=mcal.get_calendar,
                 send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE,
-                quote_cache=etf_quote_cache
+                quote_cache=etf_quote_cache, clock=live_clock
             )
             coverage["qqc_decline"] = weekly_health.successful(result)
         else:
@@ -1286,7 +1321,7 @@ def main():
     # Gold crossover runs every scheduled execution
     try:
 
-        gold_status = gold(state, now, session, history=history)
+        gold_status = gold(state, now, session, history=history, clock=live_clock)
         coverage["gold"] = weekly_health.successful(gold_status)
 
     except Exception as exc:
@@ -1300,7 +1335,7 @@ def main():
     # MNT NAV monitoring runs independently every scheduled execution
     try:
 
-        mnt_nav_status = mnt_nav(state, now, session, history=history)
+        mnt_nav_status = mnt_nav(state, now, session, history=history, clock=live_clock)
         coverage["mnt_nav"] = weekly_health.successful(mnt_nav_status)
 
     except Exception as exc:
@@ -1318,7 +1353,7 @@ def main():
                 state, now, session, get_price=get_price,
                 ticker_factory=yf.Ticker, calendar_factory=mcal.get_calendar,
                 send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE,
-                quote_cache=etf_quote_cache
+                quote_cache=etf_quote_cache, clock=live_clock
             )
             coverage["xchp_decline"] = weekly_health.successful(result)
         else:
@@ -1336,7 +1371,7 @@ def main():
                     state, now, session, get_price=get_price,
                     ticker_factory=yf.Ticker, calendar_factory=mcal.get_calendar,
                     send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE,
-                    quote_cache=etf_quote_cache
+                    quote_cache=etf_quote_cache, clock=live_clock
                 )
                 coverage[f"{name.lower()}_increase"] = weekly_health.successful(result)
             else:

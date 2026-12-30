@@ -69,6 +69,18 @@ class DailyDeclineTests(unittest.TestCase):
         self.assertEqual(self.state, {"qqc_decline_alert_last_sent": "2026-12-29",
                                      "xchp_decline_alert_last_sent": "2026-12-29"})
 
+    def test_slow_fetch_validates_using_current_clock(self):
+        stamp = self.now + timedelta(minutes=2)
+        self.price.return_value = (D("97"), stamp)
+        result = daily_decline(
+            "QQC.TO", D("3"), self.state, self.now, self.session,
+            get_price=self.price, ticker_factory=self.ticker,
+            calendar_factory=self.calendar, send=self.send, save=self.save,
+            clock=lambda: stamp
+        )
+        self.assertEqual(result, "Alert sent")
+        self.send.assert_called_once()
+
     def test_larger_decline_triggers_and_next_day_resets(self):
         self.price.return_value = D("93"), self.now
         self.run_check("XCHP.TO", "5")
