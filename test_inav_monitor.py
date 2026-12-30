@@ -412,10 +412,10 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.send.call_count, 2)
         self.assertIn("<b>MNT NAV PREMIUM ALERT</b>", self.send.call_args_list[0].args[0])
         self.assertIn("<b>+3.01%</b>", self.send.call_args_list[0].args[0])
-        self.assertIn("Premium: <b>+3.01%</b>\n\nStatus: <b>HIGH PREMIUM</b>", self.send.call_args_list[0].args[0])
+        self.assertIn(" CAD\n\nPremium: <b>+3.01%</b>\nStatus: <b>HIGH PREMIUM</b>", self.send.call_args_list[0].args[0])
         self.assertIn("<b>MNT NAV DISCOUNT ALERT</b>", self.send.call_args_list[1].args[0])
         self.assertIn("<b>-3.01%</b>", self.send.call_args_list[1].args[0])
-        self.assertIn("Discount: <b>-3.01%</b>\n\nStatus: <b>HIGH DISCOUNT</b>", self.send.call_args_list[1].args[0])
+        self.assertIn(" CAD\n\nDiscount: <b>-3.01%</b>\nStatus: <b>HIGH DISCOUNT</b>", self.send.call_args_list[1].args[0])
 
     def test_nav_thresholds_can_be_overridden_by_yaml_environment(self):
         with patch.dict(os.environ, {"MNT_PREMIUM_PCT": "5.5", "MNT_DISCOUNT_PCT": "1.5"}):
@@ -867,13 +867,13 @@ class MonitorTests(unittest.TestCase):
         self.send.assert_called_once_with(
             "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n"
             "🇺🇸 <b>VFV — S&amp;P 500</b>\n\n"
-            "📉 Down from peak: <b>0.00%</b>\n\n"
+            "📉 Down from peak: <b>0.00%</b>\n"
             "🟢🟢🟢🟢\n"
             "✅ Status: <b>NORMAL</b>\n"
             "Data: 11:45 AM ET\n\n"
             "──────────────\n\n"
             "💻 <b>QQC — NASDAQ 100</b>\n\n"
-            "📉 Down from peak: <b>12.35%</b>\n\n"
+            "📉 Down from peak: <b>12.35%</b>\n"
             "🔴🔴🟢🟢\n"
             "⚠️ Status: <b>SIGNIFICANT DECLINE</b>\n"
             "Data: 11:45 AM ET\n\n"
