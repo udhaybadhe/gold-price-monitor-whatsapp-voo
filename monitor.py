@@ -31,6 +31,7 @@ STATE_FILE = Path(__file__).with_name("state.json")
 GOLD_SYMBOL_1 = "MNT.TO"
 GOLD_SYMBOL_2 = "ZGLD.TO"
 VFV_SYMBOL = "VFV.TO"
+QQC_SYMBOL = "QQC.TO"
 
 REPORT_TIMES = ((12, 0),)
 
@@ -909,47 +910,38 @@ def health_meter(drawdown):
 # VFV DRAWDOWN AND ALL-TIME HIGH
 # =====================================
 
-def vfv_health(state, now, session):
-
-    history = yf.Ticker(VFV_SYMBOL).history(
+def etf_drawdown(symbol, now, session):
+    """Calculate drawdown from the historical intraday high, using a fresh price."""
+    name = symbol.removesuffix(".TO")
+    history = yf.Ticker(symbol).history(
         period="max",
         interval="1d",
         auto_adjust=False
     ).dropna(subset=["High", "Close"])
 
     if history.empty:
-        raise ValueError("VFV historical data unavailable")
+        raise ValueError(f"{name} historical data unavailable")
 
-    previous_days = history[
-        history.index.date < now.date()
-        ]
-
+    # Do not allow future-dated bars into the all-time-high calculation.
+    history = history[history.index.date <= now.date()]
+    previous_days = history[history.index.date < now.date()]
     if previous_days.empty:
-        raise ValueError("VFV previous peak unavailable")
+        raise ValueError(f"{name} previous peak unavailable")
 
-    previous_peak = float(
-        previous_days["High"].max()
-    )
-
-    price, quote_label = report_price(
-        VFV_SYMBOL, now, session
-    )
-
+    previous_peak = float(previous_days["High"].max())
+    price, quote_label = report_price(symbol, now, session)
     current = float(price)
+    historical_peak = float(history["High"].max())
+    if not all(math.isfinite(value) and value > 0 for value in (current, previous_peak, historical_peak)):
+        raise ValueError(f"Invalid {name} peak or price")
 
-    peak = max(
-        float(history["High"].max()),
-        current
-    )
+    peak = max(historical_peak, current)
+    drawdown = max(0.0, (peak - current) / peak * 100)
+    return drawdown, peak, previous_peak, quote_label
 
-    if peak <= 0 or previous_peak <= 0:
-        raise ValueError("Invalid VFV peak")
 
-    drawdown = max(
-        0.0,
-        (peak - current) / peak * 100
-    )
-
+def vfv_health(state, now, session):
+    drawdown, peak, previous_peak, quote_label = etf_drawdown(VFV_SYMBOL, now, session)
     meter, status = health_meter(drawdown)
 
     last_announced_peak = float(
@@ -984,6 +976,28 @@ def vfv_health(state, now, session):
     return (
         "\n".join(lines),
         peak if new_peak else None
+    )
+
+
+def qqc_health(now, session):
+    """QQC all-time-high drawdown; independent of daily movement alerts."""
+    try:
+        drawdown, _, _, quote_label = etf_drawdown(QQC_SYMBOL, now, session)
+    except Exception as exc:
+        print(f"QQC health check unavailable: {type(exc).__name__}")
+        return (
+            "⚠️ <b>QQC HEALTH CHECK</b>\n\n"
+            "QQC data unavailable.\n"
+            "Drawdown could not be verified."
+        )
+
+    meter, status = health_meter(drawdown)
+    return (
+        "📊 <b>QQC HEALTH CHECK</b>\n\n"
+        f"Down from peak: <b>{drawdown:.2f}%</b>\n\n"
+        f"{meter}\n"
+        f"Status: <b>{status}</b>\n"
+        f"Data: {quote_label}"
     )
 
 
@@ -1087,6 +1101,7 @@ def report(state, now, session, gold_status, mnt_nav_status):
             #         now, session
             #     )
 
+            message += "\n\n" + qqc_health(now, session)
             message += report_footer(now, gold_status, mnt_nav_status)
 
             send_telegram(message)
@@ -1102,6 +1117,7 @@ def report(state, now, session, gold_status, mnt_nav_status):
     #         now, session
     #     )
 
+    message += "\n\n" + qqc_health(now, session)
     message += report_footer(now, gold_status, mnt_nav_status)
 
     send_telegram(message)

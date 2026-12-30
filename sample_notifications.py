@@ -44,7 +44,8 @@ def sample_vfv(
     new_high=False,
     unavailable=False,
     gold_unavailable=False,
-    nav_status="Operational"
+    nav_status="Operational",
+    qqc_unavailable=False
 ):
 
     current = 101 if new_high else 100 - drawdown
@@ -63,6 +64,14 @@ def sample_vfv(
     if unavailable:
         history = history.iloc[:0]
 
+    qqc_history = pd.DataFrame(
+        {"High": [100, 99], "Close": [95, 87.65]},
+        index=history.index if not unavailable else pd.DatetimeIndex([at(0, 0) - timedelta(days=1), at(0, 0)])
+    )
+
+    if qqc_unavailable:
+        qqc_history = qqc_history.iloc[:0]
+
     def fake_price(symbol, *args):
 
         label = (
@@ -72,7 +81,10 @@ def sample_vfv(
         if symbol == m.VFV_SYMBOL:
             return Decimal(str(current)), label
 
-        raise AssertionError(f"Unexpected price request in VFV report: {symbol}")
+        if symbol == m.QQC_SYMBOL:
+            return Decimal("87.65"), label
+
+        raise AssertionError(f"Unexpected price request in ETF report: {symbol}")
 
     status = (
         "Skipped - stale or unavailable quotes"
@@ -82,7 +94,11 @@ def sample_vfv(
 
     with patch.object(m.yf, "Ticker") as ticker:
 
-        ticker.return_value.history.return_value = history
+        def fake_ticker(symbol):
+            from types import SimpleNamespace
+            return SimpleNamespace(history=lambda **kwargs: qqc_history if symbol == m.QQC_SYMBOL else history)
+
+        ticker.side_effect = fake_ticker
 
         with patch.object(
             m, "report_price",
