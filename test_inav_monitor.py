@@ -147,7 +147,7 @@ class MonitorTests(unittest.TestCase):
                 live_nav_test()
                 self.send.assert_called_once()
                 message = self.send.call_args.args[0]
-                self.assertIn("Mint iNAV: <b>N/A</b>", message)
+                self.assertIn("iNAV: <b>N/A</b>", message)
                 self.assertIn("Reason: Mint CAD", message)
                 self.assertNotIn("Premium/Discount:", message)
                 self.assertIn("TEST ONLY — state.json unchanged.", message)
@@ -158,7 +158,7 @@ class MonitorTests(unittest.TestCase):
         self.api({"intradayAlt": {"etrPrice": 53.17, "date": None}})
         live_nav_test()
         message = self.send.call_args.args[0]
-        self.assertNotIn("Mint iNAV: <b>N/A</b>", message)
+        self.assertNotIn("iNAV: <b>N/A</b>", message)
         self.assertIn("Reason: Mint iNAV timestamp unavailable", message)
         self.save.assert_not_called()
 
@@ -168,10 +168,64 @@ class MonitorTests(unittest.TestCase):
         with patch.object(monitor, "market_session", side_effect=ValueError("session unavailable")):
             live_nav_test()
         message = self.send.call_args.args[0]
-        self.assertIn("Mint iNAV: <b>$53.17</b> CAD", message)
-        self.assertNotIn("Mint iNAV: <b>N/A</b>", message)
+        self.assertIn("iNAV: <b>$53.17</b> CAD", message)
+        self.assertNotIn("iNAV: <b>N/A</b>", message)
         self.assertIn("Reason: session unavailable", message)
         self.save.assert_not_called()
+
+    def test_live_and_production_premium_discount_layouts_match(self):
+        import test_inav_live as live
+        for percentage in ("5", "-5"):
+            with self.subTest(percentage=percentage), patch.object(
+                monitor, "get_mnt_nav", return_value=self.nav_value(percentage)
+            ), patch.object(monitor, "fetch_mnt_inav", return_value=(D("53.96"), DAY)), patch.object(
+                monitor, "market_session", return_value=self.session
+            ), patch.object(live, "live_thresholds", return_value=(D("3"), D("3"))), patch.object(
+                live, "datetime"
+            ) as clock, patch.object(monitor, "load_state") as load:
+                clock.now.return_value = DAY
+                monitor.mnt_nav({}, DAY, self.session)
+                actual = self.send.call_args.args[0]
+                self.save.reset_mock()
+                live.live_nav_test()
+                self.assertEqual(self.send.call_args.args[0],
+                                 "🧪 LIVE TEST\n\n" + actual + "\nTEST ONLY — state.json unchanged.")
+                self.save.assert_not_called()
+                load.assert_not_called()
+
+    def test_live_normal_and_strict_threshold_boundary(self):
+        import test_inav_live as live
+        for percentage, label in (("4", "Premium"), ("-4", "Discount"), ("0", "Premium")):
+            with self.subTest(percentage=percentage), patch.object(
+                monitor, "get_mnt_nav", return_value=self.nav_value(percentage)
+            ), patch.object(monitor, "fetch_mnt_inav", return_value=(D("53.96"), DAY)), patch.object(
+                monitor, "market_session", return_value=self.session
+            ), patch.object(live, "live_thresholds", return_value=(D("4"), D("4"))), patch.object(
+                live, "datetime"
+            ) as clock:
+                clock.now.return_value = DAY
+                live.live_nav_test()
+                message = self.send.call_args.args[0]
+                self.assertIn("📊 <b>MNT NAV CHECK</b>", message)
+                self.assertIn(f"{label}: <b>{D(percentage):+.2f}%</b>", message)
+                self.assertIn("Status: <b>NORMAL</b>", message)
+                self.assertNotIn("NAV DISCOUNT ALERT", message)
+                self.assertNotIn("NAV PREMIUM ALERT", message)
+                self.save.assert_not_called()
+
+    def test_live_thresholds_read_production_yaml_and_reject_ambiguous_values(self):
+        import test_inav_live as live
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "monitor.yml"
+            path.write_text('          MNT_PREMIUM_PCT: "5.5"\n          MNT_DISCOUNT_PCT: "1.25"\n')
+            self.assertEqual(live.live_thresholds(path), (D("5.5"), D("1.25")))
+            for value in ('"0"', '"bad"', '"not-a-number"'):
+                path.write_text(f'  MNT_PREMIUM_PCT: {value}\n  MNT_DISCOUNT_PCT: "4"\n')
+                with self.assertRaisesRegex(ValueError, "Invalid production setting"):
+                    live.live_thresholds(path)
+            path.write_text('  MNT_PREMIUM_PCT: "4"\n  MNT_PREMIUM_PCT: "5"\n  MNT_DISCOUNT_PCT: "4"\n')
+            with self.assertRaisesRegex(ValueError, "Expected one production setting"):
+                live.live_thresholds(path)
 
     def test_api_rejects_missing_or_unverified_timestamps(self):
         for stamp in (None, "", "N/A", "2026-12-29", "2026-12-29T15:11:37"):
