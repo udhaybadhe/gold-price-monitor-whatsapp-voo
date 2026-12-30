@@ -620,6 +620,8 @@ class MonitorTests(unittest.TestCase):
                 self.assertIn("MNT Price: <b>$", message)
                 self.assertIn("iNAV: <b>$", message)
                 self.assertNotIn("Daily 12:00 PM", message)
+                self.assertIn("</b>\n\nMNT Price:", message)
+                self.assertIn("MNT quote: 11:00 AM ET\n\nChecked:", message)
 
     def test_nav_skips_after_close(self):
         now = DAY.replace(hour=16, minute=0)

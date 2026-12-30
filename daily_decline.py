@@ -94,7 +94,7 @@ def _daily_move(symbol, threshold, state, now, session, *, direction,
         f"Previous Close: <b>${close:.2f}</b> CAD\n"
         f"Daily Change: <b>{change:+.2f}%</b>\n"
         f"Alert threshold: <b>{sign}{threshold:f}%</b>\n\n"
-        f"Quote: {timestamp:%I:%M %p} ET\n"
+        f"Quote: {timestamp:%I:%M %p} ET\n\n"
         f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
     )
     send(message)

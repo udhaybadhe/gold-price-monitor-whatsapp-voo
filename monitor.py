@@ -875,7 +875,7 @@ def mnt_nav(state, now, session, history=None):
         message += f"iNAV row time: {nav_time:%I:%M %p} ET\n"
 
     message += (
-        f"MNT quote: {quote_time:%I:%M %p} ET\n"
+        f"MNT quote: {quote_time:%I:%M %p} ET\n\n"
         f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
     )
 
