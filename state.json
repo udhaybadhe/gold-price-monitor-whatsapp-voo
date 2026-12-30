@@ -10,5 +10,18 @@
     "mnt_nav_report_last_sent": "2026-12-21",
     "holiday_alert_last_sent": "2026-12-28",
     "qqc_decline_alert_last_sent": "2026-12-30",
-    "xchp_decline_alert_last_sent": "2026-12-29"
+    "xchp_decline_alert_last_sent": "2026-12-29",
+    "weekly_health": {
+        "started": "2026-12-30",
+        "days": {
+            "2026-12-30": {
+                "gold": true,
+                "qqc_decline": true,
+                "mnt_nav": true,
+                "vfv_ath": true,
+                "vfv_report": false,
+                "qqc_health": false
+            }
+        }
+    }
 }
