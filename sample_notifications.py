@@ -199,12 +199,35 @@ def sample_holiday():
 
 
 # =====================================
+# WEEKLY MONITOR HEALTH SAMPLE
+# =====================================
+def sample_weekly():
+    """Send one realistic weekly warning using isolated, simulated coverage."""
+    monday = datetime(2026, 12, 14, 12, 0, tzinfo=m.TIMEZONE)
+    enabled = {"gold", "mnt_nav", "qqc_decline", "vfv_ath", "vfv_report", "qqc_health"}
+    state = {}
+    dates = []
+    for offset in range(5):
+        day = monday + timedelta(days=offset)
+        results = {name: True for name in enabled}
+        if offset == 1:
+            results["gold"] = False
+        m.weekly_health.record_day(state, day, results, m.save_state)
+        dates.append(day.date())
+
+    friday = (monday + timedelta(days=4)).replace(hour=15, minute=30)
+    m.weekly_health.send_if_due(
+        state, friday, enabled, lambda start, end: dates, m.send_telegram, m.save_state
+    )
+
+
+# =====================================
 # RUN ALL NOTIFICATION SAMPLES
 # =====================================
 
 def main(sample_mode="all"):
 
-    if sample_mode not in ("all", "health"):
+    if sample_mode not in ("all", "health", "weekly"):
         raise ValueError("Unknown sample mode")
 
     with (
@@ -226,6 +249,11 @@ def main(sample_mode="all"):
         if sample_mode == "health":
             sample_vfv(at(12, 0), drawdown=20.15)
             print("One ETF health sample sent.")
+            return
+
+        if sample_mode == "weekly":
+            sample_weekly()
+            print("One weekly monitor health sample sent.")
             return
 
         # 1. VFV daily report (no gold price summary)

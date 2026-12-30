@@ -10,6 +10,7 @@ on:
         options:
           - all
           - health
+          - weekly
 
 permissions:
   contents: read
