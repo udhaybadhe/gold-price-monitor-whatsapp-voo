@@ -35,8 +35,8 @@ QQC_SYMBOL = "QQC.TO"
 
 REPORT_TIMES = ((12, 0),)
 
-MAX_PRICE_AGE = 20
-MAX_TIME_DIFFERENCE = 5
+MAX_PRICE_AGE = 60
+MAX_TIME_DIFFERENCE = 30
 WAITING_FOR_QUOTES = "Waiting for fresh quotes"
 
 MNT_NAV_URL = "https://www.reserves.mint.ca/tsx_gold/investors/net-asset-value/"
@@ -44,14 +44,14 @@ MNT_INTRADAY_API_URL = (
     "https://www.reserves.mint.ca/umbraco/surface/Investors/GetIntraday"
 )
 NAV_FAILURE_ALERT_TIME = (12, 0)
-NAV_MAX_AGE = 90
+NAV_MAX_AGE = 60
 
 # The legacy HTML parser uses the observed month-first browser format.
 # The production JSON endpoint supplies timezone-aware ISO 8601 timestamps.
 MINT_INAV_DATE_ORDER = "MDY"
 
 # True: accept numeric iNAV without a timestamp and label its age unverified.
-# False: require a verifiable iNAV timestamp no older than 90 minutes.
+# False: require a verifiable iNAV timestamp no older than 60 minutes.
 NAV_ALLOW_UNVERIFIED_AGE = False
 
 
@@ -947,7 +947,7 @@ def vfv_health(now, session):
     drawdown, _, _, quote_label = etf_drawdown(VFV_SYMBOL, now, session)
     meter, status = health_meter(drawdown)
     return (
-        "🇺🇸 <b>VFV — S&amp;P 500</b>\n"
+        "🇺🇸 <b>VFV</b>\n"
         f"Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
         f"<b>{status}</b>\n"
@@ -1004,14 +1004,14 @@ def qqc_health(now, session):
     except Exception as exc:
         print(f"QQC health check unavailable: {type(exc).__name__}")
         return (
-            "💻 <b>QQC — NASDAQ 100</b>\n"
+            "💻 <b>QQC</b>\n"
             "⚠️ QQC data unavailable.\n"
             "Drawdown could not be verified."
         )
 
     meter, status = health_meter(drawdown)
     return (
-        "💻 <b>QQC — NASDAQ 100</b>\n"
+        "💻 <b>QQC</b>\n"
         f"Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
         f"<b>{status}</b>\n"
@@ -1114,7 +1114,7 @@ def report(state, now, session, gold_status, mnt_nav_status):
         if state.get("vfv_fail_alert_sent") != slot:
 
             message = (
-                "🇺🇸 <b>VFV — S&amp;P 500</b>\n"
+                "🇺🇸 <b>VFV</b>\n"
                 "⚠️ VFV data unavailable.\n"
                 "Drawdown could not be verified.\n"
                 "Will retry on the next run."

@@ -276,7 +276,7 @@ def main(sample_mode="all"):
         # 15. iNAV stale
         sample_nav(
             at(12, 0),
-            error="Mint iNAV is older than 90 minutes"
+            error=f"Mint iNAV is older than {m.NAV_MAX_AGE} minutes"
         )
 
         # 16. TSX holiday

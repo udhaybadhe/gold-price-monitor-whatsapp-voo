@@ -14,7 +14,7 @@ A Python 3.12 monitor for the TSX that sends notifications through Telegram. Pri
 - **QQC and XCHP daily increase:** send a separate green alert when the ETF rises by at least `QQC_INCREASE_PCT` or `XCHP_INCREASE_PCT` from the previous TSX trading session close. The thresholds and independent `QQC_INCREASE_ALERT_ENABLED` / `XCHP_INCREASE_ALERT_ENABLED` switches are in `monitor.yml`. Each ETF can send at most one increase and one decline alert per trading day. The same freshness and trading-session rules apply to both directions. Missing or invalid enabled thresholds do not fall back to hardcoded values.
 - Weekday TSX holidays generate one notification at or after 10 AM. There are no regular weekend notifications.
 
-For intraday checks, the monitor accepts same-day quotes and verified iNAV timestamps at most 90 minutes old. MNT iNAV and price timestamps must be within 90 minutes of each other. The TSX calendar handles holidays and early closures; intraday alerts stop at market close.
+For intraday checks, the monitor accepts same-day quotes and verified iNAV timestamps at most 60 minutes old. MNT/ZGLD and MNT/iNAV timestamps must be within 30 minutes of each other. The TSX calendar handles holidays and early closures; intraday alerts stop at market close.
 
 VFV and QQC drawdown meter: 🟢🟢🟢🟢 NORMAL (below 5%), 🔴🟢🟢🟢 MILD DECLINE (5% to below 10%), 🔴🔴🟢🟢 SIGNIFICANT DECLINE (10% to below 15%), 🔴🔴🔴🟢 MAJOR DECLINE (15% to below 20%), and 🔴🔴🔴🔴 SEVERE DECLINE (20% or more).
 

@@ -79,7 +79,7 @@ class MonitorTests(unittest.TestCase):
         # Tests exercise known time boundaries regardless of temporary live configuration.
         self.enterContext(patch.object(monitor, "MAX_PRICE_AGE", 60))
         self.enterContext(patch.object(monitor, "MAX_TIME_DIFFERENCE", 30))
-        self.enterContext(patch.object(monitor, "NAV_MAX_AGE", 90))
+        self.enterContext(patch.object(monitor, "NAV_MAX_AGE", 60))
         self.state = {}
         # Standalone ETF alerts have their own offline test suite.
         self.enterContext(patch.object(monitor, "daily_decline"))
@@ -289,9 +289,9 @@ class MonitorTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 monitor.extract_mnt_inav(mint_html(cad=value+"<br>Time of Last Trade 12/29/2026 12:00:00 PM", timestamp=None))
 
-    def test_inline_timestamp_over_90_minutes_rejected_even_with_allow_unverified(self):
+    def test_inline_timestamp_over_60_minutes_rejected_even_with_allow_unverified(self):
         self.page(mint_html(cad="$55.13<br>Time of Last Trade 12/29/2026 10:59:00 AM",timestamp=None))
-        with patch.object(monitor,"NAV_ALLOW_UNVERIFIED_AGE",True), self.assertRaisesRegex(ValueError,"older than 90"):
+        with patch.object(monitor,"NAV_ALLOW_UNVERIFIED_AGE",True), self.assertRaisesRegex(ValueError,"older than 60"):
             monitor.get_mnt_nav(DAY,self.session)
 
     def test_reordered_header_missing_empty_corner(self):
@@ -331,14 +331,14 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("<b>-3.39%</b>",msg)
         self.assertIn("<b>$53.96</b>",msg)
 
-    def test_nav_validating_mint_timestamp_90_minute_boundary(self):
-        # Mint retains its own 90-minute limit. Isolate that guard from Yahoo's
-        # shorter freshness limit by using synchronized quotes in this test only.
-        with patch.object(monitor, "MAX_PRICE_AGE", 91), patch.object(
+    def test_nav_validating_mint_timestamp_60_minute_boundary(self):
+        # Isolate Mint's 60-minute limit from the quote freshness limit
+        # by using synchronized quotes in this test only.
+        with patch.object(monitor, "MAX_PRICE_AGE", 61), patch.object(
             monitor, "NAV_ALLOW_UNVERIFIED_AGE", True
         ):
             for age, error in [
-                (89, None), (90, None), (91, "older than 90"),
+                (59, None), (60, None), (61, "older than 60"),
                 (1440, "another trading day"), (-2, "Invalid Mint iNAV timestamp"),
             ]:
                 stamp = DAY - timedelta(minutes=age)
@@ -559,7 +559,7 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(monitor.mnt_nav(self.state, DAY, self.session), monitor.WAITING_FOR_QUOTES)
         self.send.assert_not_called()
         for error in ("Mint CAD iNAV value is N/A or invalid", "Yahoo MNT price unavailable",
-                      "Invalid Mint iNAV timestamp", "Mint iNAV is older than 90 minutes"):
+                      "Invalid Mint iNAV timestamp", "Mint iNAV is older than 60 minutes"):
             with self.subTest(error=error), patch.object(monitor, "get_mnt_nav", side_effect=ValueError(error)):
                 state = {}
                 self.send.reset_mock()
@@ -866,13 +866,13 @@ class MonitorTests(unittest.TestCase):
             monitor.report(self.state, now, self.session, "Operational", "Operational")
         self.send.assert_called_once_with(
             "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n"
-            "🇺🇸 <b>VFV — S&amp;P 500</b>\n"
+            "🇺🇸 <b>VFV</b>\n"
             "Down from peak: <b>0.00%</b>\n"
             "🟢 🟢 🟢 🟢\n"
             "<b>NORMAL</b>\n"
             "Data: 11:45 AM ET\n\n"
             "──────────────\n\n"
-            "💻 <b>QQC — NASDAQ 100</b>\n"
+            "💻 <b>QQC</b>\n"
             "Down from peak: <b>12.35%</b>\n"
             "🔴 🔴 🟢 🟢\n"
             "<b>SIGNIFICANT DECLINE</b>\n"
