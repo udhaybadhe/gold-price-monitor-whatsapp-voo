@@ -947,7 +947,7 @@ def vfv_health(now, session):
     drawdown, _, _, quote_label = etf_drawdown(VFV_SYMBOL, now, session)
     meter, status = health_meter(drawdown)
     return (
-        "📊 <b>VFV HEALTH CHECK</b>\n"
+        "🇺🇸 <b>VFV — S&amp;P 500</b>\n\n"
         f"Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
         f"Status: <b>{status}</b>\n"
@@ -998,14 +998,14 @@ def qqc_health(now, session):
     except Exception as exc:
         print(f"QQC health check unavailable: {type(exc).__name__}")
         return (
-            "⚠️ <b>QQC HEALTH CHECK</b>\n"
-            "QQC data unavailable.\n"
+            "💻 <b>QQC — NASDAQ 100</b>\n\n"
+            "⚠️ QQC data unavailable.\n"
             "Drawdown could not be verified."
         )
 
     meter, status = health_meter(drawdown)
     return (
-        "📊 <b>QQC HEALTH CHECK</b>\n"
+        "💻 <b>QQC — NASDAQ 100</b>\n\n"
         f"Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
         f"Status: <b>{status}</b>\n"
@@ -1063,6 +1063,15 @@ def report_footer(now, gold_status, mnt_nav_status):
     return "\n\n" + "\n".join(lines)
 
 
+def combined_health_message(vfv_message, now, session, gold_status, mnt_nav_status):
+    return (
+        "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n"
+        + vfv_message
+        + "\n\n\n" + qqc_health(now, session)
+        + report_footer(now, gold_status, mnt_nav_status)
+    )
+
+
 def report(state, now, session, gold_status, mnt_nav_status):
 
     today = now.date().isoformat()
@@ -1097,8 +1106,8 @@ def report(state, now, session, gold_status, mnt_nav_status):
         if state.get("vfv_fail_alert_sent") != slot:
 
             message = (
-                "⚠️ <b>VFV HEALTH CHECK</b>\n"
-                "VFV data unavailable.\n"
+                "🇺🇸 <b>VFV — S&amp;P 500</b>\n\n"
+                "⚠️ VFV data unavailable.\n"
                 "Drawdown could not be verified.\n"
                 "Will retry on the next run."
             )
@@ -1109,8 +1118,7 @@ def report(state, now, session, gold_status, mnt_nav_status):
             #         now, session
             #     )
 
-            message += "\n\n" + qqc_health(now, session)
-            message += report_footer(now, gold_status, mnt_nav_status)
+            message = combined_health_message(message, now, session, gold_status, mnt_nav_status)
 
             send_telegram(message)
 
@@ -1125,8 +1133,7 @@ def report(state, now, session, gold_status, mnt_nav_status):
     #         now, session
     #     )
 
-    message += "\n\n" + qqc_health(now, session)
-    message += report_footer(now, gold_status, mnt_nav_status)
+    message = combined_health_message(message, now, session, gold_status, mnt_nav_status)
 
     send_telegram(message)
 
