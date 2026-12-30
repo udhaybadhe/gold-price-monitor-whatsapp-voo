@@ -797,49 +797,6 @@ def get_mnt_nav(now, session, nav_data=None, history=None, *, clock=None):
     return premium, price, nav, nav_time, quote_time
 
 
-def mnt_nav_status(premium, premium_threshold, discount_threshold):
-    """Classify comparisons using the same strict thresholds for production and tests."""
-    if premium > premium_threshold:
-        return "HIGH PREMIUM"
-    if premium < -discount_threshold:
-        return "HIGH DISCOUNT"
-    return "NORMAL"
-
-
-def format_mnt_nav(premium, price, nav, nav_time, quote_time, now, status):
-    """Shared Telegram layout for production alerts and live diagnostics."""
-    headings = {
-        "HIGH PREMIUM": "🚨 <b>MNT NAV PREMIUM ALERT</b>",
-        "HIGH DISCOUNT": "🟢 <b>MNT NAV DISCOUNT ALERT</b>",
-        "NORMAL": "📊 <b>MNT NAV CHECK</b>",
-    }
-    heading = headings[status]
-    label = "Premium" if premium >= 0 else "Discount"
-
-    message = heading + "\n\n"
-    message += (
-        f"MNT Price: <b>${price:.2f}</b> CAD\n"
-        f"iNAV: <b>${nav:.2f}</b> CAD\n\n"
-    )
-
-    message += (
-        f"{label}: <b>{premium:+.2f}%</b>\n"
-        f"Status: <b>{status}</b>\n\n"
-    )
-
-    if nav_time is None:
-        message += "iNAV age unverified.\n"
-    else:
-        message += f"iNAV row time: {nav_time:%I:%M %p} ET\n"
-
-    message += (
-        f"MNT quote: {quote_time:%I:%M %p} ET\n\n"
-        f"🕒 Checked: {now:%Y-%m-%d %I:%M %p} ET"
-    )
-
-    return message
-
-
 def mnt_nav(state, now, session, history=None, *, clock=None):
     print("Checking MNT price against Mint CAD iNAV...")
 
@@ -905,17 +862,56 @@ def mnt_nav(state, now, session, history=None, *, clock=None):
         print("MNT NAV premium/discount alerts disabled.")
         return health_status
 
-    # Both YAML values are positive magnitudes; discount is compared negatively.
-    status = mnt_nav_status(
-        premium, read_percent("MNT_PREMIUM_PCT"), read_percent("MNT_DISCOUNT_PCT")
-    )
-    key = {"HIGH PREMIUM": premium_key, "HIGH DISCOUNT": discount_key}.get(status)
+    key = None
 
-    if key is None or state.get(key) == today:
+    # Both YAML values are positive magnitudes; discount is compared negatively.
+    premium_threshold = read_percent("MNT_PREMIUM_PCT")
+    discount_threshold = read_percent("MNT_DISCOUNT_PCT")
+
+    if premium > premium_threshold:
+        label = "Premium"
+        status = "HIGH PREMIUM"
+        if state.get(premium_key) != today:
+            key = premium_key
+    elif premium < -discount_threshold:
+        label = "Discount"
+        status = "HIGH DISCOUNT"
+        if state.get(discount_key) != today:
+            key = discount_key
+    else:
+        label = "Premium" if premium >= 0 else "Discount"
+        status = "NORMAL"
+
+    if key is None:
         print("MNT NAV within range or daily threshold alert already sent.")
         return health_status
 
-    message = format_mnt_nav(premium, price, nav, nav_time, quote_time, now, status)
+    if key == premium_key:
+        heading = "🚨 <b>MNT NAV PREMIUM ALERT</b>"
+    else:
+        heading = "🟢 <b>MNT NAV DISCOUNT ALERT</b>"
+
+    message = heading + "\n\n"
+    message += (
+        f"MNT Price: <b>${price:.2f}</b> CAD\n"
+        f"iNAV: <b>${nav:.2f}</b> CAD\n\n"
+    )
+
+    message += (
+        f"{label}: <b>{premium:+.2f}%</b>\n"
+        f"Status: <b>{status}</b>\n\n"
+    )
+
+    if nav_time is None:
+        message += "iNAV age unverified.\n"
+    else:
+        message += f"iNAV row time: {nav_time:%I:%M %p} ET\n"
+
+    message += (
+        f"MNT quote: {quote_time:%I:%M %p} ET\n\n"
+        f"🕒 Checked: {now:%Y-%m-%d %I:%M %p} ET"
+    )
+
     send_telegram(message)
 
     state[key] = today

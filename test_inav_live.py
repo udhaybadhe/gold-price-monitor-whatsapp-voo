@@ -32,6 +32,44 @@ def live_thresholds(workflow=None):
     return tuple(values)
 
 
+def format_live_nav(premium, price, nav, nav_time, quote_time, now, thresholds):
+    """Test-only layout matching the unchanged production alert."""
+    premium_threshold, discount_threshold = thresholds
+    if premium > premium_threshold:
+        status = "HIGH PREMIUM"
+        heading = "🚨 <b>MNT NAV PREMIUM ALERT</b>"
+    elif premium < -discount_threshold:
+        status = "HIGH DISCOUNT"
+        heading = "🟢 <b>MNT NAV DISCOUNT ALERT</b>"
+    else:
+        status = "NORMAL"
+        heading = "📊 <b>MNT NAV CHECK</b>"
+    label = "Premium" if premium >= 0 else "Discount"
+
+    message = heading + "\n\n"
+    message += (
+        f"MNT Price: <b>${price:.2f}</b> CAD\n"
+        f"iNAV: <b>${nav:.2f}</b> CAD\n\n"
+    )
+
+    message += (
+        f"{label}: <b>{premium:+.2f}%</b>\n"
+        f"Status: <b>{status}</b>\n\n"
+    )
+
+    if nav_time is None:
+        message += "iNAV age unverified.\n"
+    else:
+        message += f"iNAV row time: {nav_time:%I:%M %p} ET\n"
+
+    message += (
+        f"MNT quote: {quote_time:%I:%M %p} ET\n\n"
+        f"🕒 Checked: {now:%Y-%m-%d %I:%M %p} ET"
+    )
+
+    return message
+
+
 def live_nav_test():
     import monitor
 
@@ -56,10 +94,9 @@ def live_nav_test():
                 now, session, nav_data=nav_data,
                 clock=lambda: datetime.now(monitor.TIMEZONE)
             )
-            status = monitor.mnt_nav_status(percentage, *live_thresholds())
-            message = monitor.format_mnt_nav(
+            message = format_live_nav(
                 percentage, price, nav, stamp, quote,
-                datetime.now(monitor.TIMEZONE), status
+                datetime.now(monitor.TIMEZONE), live_thresholds()
             )
     except Exception as exc:
         reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
