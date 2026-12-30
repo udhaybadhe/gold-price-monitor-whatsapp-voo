@@ -11,6 +11,7 @@ class XCHPIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(monitor, "log_remaining_etf_prices"))
         self.enterContext(patch.object(monitor, "vfv_ath", return_value="Operational"))
+        self.enterContext(patch.object(monitor, "save_state"))
 
     def test_main_uses_yaml_threshold(self):
         state = {}

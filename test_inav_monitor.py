@@ -851,7 +851,7 @@ class MonitorTests(unittest.TestCase):
             qqc.assert_not_called()
             monitor.report(self.state, DAY, self.session, "Operational", "Operational")
             monitor.report(self.state, DAY + timedelta(minutes=15), self.session, "Operational", "Operational")
-        qqc.assert_called_once_with(DAY, self.session)
+        qqc.assert_called_once_with(DAY, self.session, coverage={"qqc_health": False, "vfv_report": True})
         self.send.assert_called_once()
         self.assertIn("VFV OK\n\n──────────────\n\nQQC OK", self.send.call_args.args[0])
         self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 12:00")
@@ -863,7 +863,8 @@ class MonitorTests(unittest.TestCase):
             (0.0, 101.0, 100.0, "11:45 AM ET"),
             (12.35, 100.0, 100.0, "11:45 AM ET"),
         ]):
-            monitor.report(self.state, now, self.session, "Operational", "Operational")
+            result = monitor.report(self.state, now, self.session, "Operational", "Operational")
+        self.assertEqual(result, {"vfv_report": True, "qqc_health": True})
         self.send.assert_called_once_with(
             "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n"
             "🇺🇸 <b>VFV</b>\n"
@@ -884,8 +885,9 @@ class MonitorTests(unittest.TestCase):
         with patch.object(monitor, "vfv_health", return_value="VFV OK"), patch.object(
             monitor, "etf_drawdown", side_effect=ValueError("Stale quote")
         ):
-            monitor.report(self.state, DAY, self.session, "Operational", "Operational")
+            result = monitor.report(self.state, DAY, self.session, "Operational", "Operational")
             monitor.report(self.state, DAY + timedelta(minutes=15), self.session, "Operational", "Operational")
+        self.assertEqual(result, {"vfv_report": True, "qqc_health": False})
         self.send.assert_called_once()
         message = self.send.call_args.args[0]
         self.assertIn("VFV OK", message)
@@ -1205,6 +1207,28 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(err.exception.code, 1)
         nav.assert_called_once()
         report.assert_called_once_with(self.state, DAY, self.session, "Failed - check GitHub logs", "Operational")
+
+
+    def test_weekly_coverage_records_independent_monitor_outcomes(self):
+        with patch.object(monitor, "datetime") as clock, patch.object(
+            monitor, "market_session", return_value=self.session
+        ), patch.object(monitor, "load_state", return_value=self.state), patch.dict(
+            os.environ, {"TEST_MODE": "false", "QQC_ALERT_ENABLED": "true",
+                         "XCHP_ALERT_ENABLED": "false", "QQC_INCREASE_ALERT_ENABLED": "false",
+                         "XCHP_INCREASE_ALERT_ENABLED": "false"}
+        ), patch.object(monitor, "daily_decline", return_value="Unavailable"), patch.object(
+            monitor, "gold", return_value="Operational"
+        ), patch.object(monitor, "mnt_nav", return_value=monitor.WAITING_FOR_QUOTES), patch.object(
+            monitor, "vfv_ath", return_value="Alert already sent"
+        ), patch.object(monitor, "report", return_value={"vfv_report": True, "qqc_health": False}):
+            clock.now.return_value = DAY
+            monitor.main()
+        checks = self.state["weekly_health"]["days"][DAY.date().isoformat()]
+        self.assertEqual(checks, {
+            "gold": True, "mnt_nav": False, "qqc_decline": False,
+            "vfv_ath": True, "vfv_report": True, "qqc_health": False
+        })
+        self.send.assert_not_called()
 
 
 class PriceHistoryTests(unittest.TestCase):

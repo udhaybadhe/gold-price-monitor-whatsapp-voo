@@ -46,6 +46,10 @@ A valid observation is stored even if no threshold alert is due or a Telegram de
 - **Test iNav Live:** manually sends one real-data diagnostic. Use during trading hours to verify live Mint and Yahoo Finance comparison. A holiday or unavailable-data diagnostic is not proof of a valid live comparison.
 - **Test Cron:** manually sends four Telegram connectivity messages at five-minute intervals.
 
+## Weekly monitor health
+
+The existing monitor sends one technical health summary on Fridays at or after 3:30 PM ET (including Friday holidays when the scheduler runs). It reports trading days with at least one successful check for MNT/ZGLD, MNT/iNAV, VFV ATH, VFV and QQC health reports, and enabled daily movement alerts. A missing day or a day without any valid check is highlighted. Exchange holidays and dates before tracking began are excluded. The first week may be partial; this is coverage through report time, not a guarantee that every run or alert was delivered. Disabled optional monitors are omitted unless enabled during the week. No independent scheduler or extra market-data request is needed. Coverage is kept in the existing state file for 30 calendar days, and the weekly report is marked sent only after Telegram confirms delivery. A failed send can retry on subsequent Friday runs. A stopped scheduler cannot deliver a report.
+
 ## State and reliability
 
 Preserve `state.json` when updating the code. State changes are written atomically and the workflow commits them to the repository. If the file contains malformed JSON or invalid recognized fields, monitoring fails safely without silently resetting alert history. Restore the last valid state from Git history before retrying.
