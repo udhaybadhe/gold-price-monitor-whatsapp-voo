@@ -2,6 +2,14 @@ name: Test All Notifications
 
 on:
   workflow_dispatch:
+    inputs:
+      sample_mode:
+        description: Sample notifications to send
+        type: choice
+        default: all
+        options:
+          - all
+          - health
 
 permissions:
   contents: read
@@ -22,8 +30,9 @@ jobs:
 
       - run: pip install -r requirements.txt
 
-      - name: Send all sample notifications
+      - name: Send selected sample notifications
         env:
+          SAMPLE_MODE: ${{ inputs.sample_mode }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
 

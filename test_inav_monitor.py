@@ -866,13 +866,13 @@ class MonitorTests(unittest.TestCase):
             monitor.report(self.state, now, self.session, "Operational", "Operational")
         self.send.assert_called_once_with(
             "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n"
-            "🇺🇸 <b>VFV — S&amp;P 500</b>\n\n"
+            "🇺🇸 <b>VFV — S&amp;P 500</b>\n"
             "📉 Down from peak: <b>0.00%</b>\n"
             "🟢🟢🟢🟢\n"
             "✅ Status: <b>NORMAL</b>\n"
             "Data: 11:45 AM ET\n\n"
             "──────────────\n\n"
-            "💻 <b>QQC — NASDAQ 100</b>\n\n"
+            "💻 <b>QQC — NASDAQ 100</b>\n"
             "📉 Down from peak: <b>12.35%</b>\n"
             "🔴🔴🟢🟢\n"
             "⚠️ Status: <b>SIGNIFICANT DECLINE</b>\n"

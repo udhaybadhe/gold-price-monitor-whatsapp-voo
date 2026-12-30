@@ -202,7 +202,10 @@ def sample_holiday():
 # RUN ALL NOTIFICATION SAMPLES
 # =====================================
 
-def main():
+def main(sample_mode="all"):
+
+    if sample_mode not in ("all", "health"):
+        raise ValueError("Unknown sample mode")
 
     with (
         patch.object(
@@ -219,6 +222,11 @@ def main():
             "MNT_DISCOUNT_PCT": "3"
         })
     ):
+
+        if sample_mode == "health":
+            sample_vfv(at(12, 0), drawdown=20.15)
+            print("One ETF health sample sent.")
+            return
 
         # 1. VFV daily report (no gold price summary)
         sample_vfv(at(12, 0))
@@ -287,4 +295,4 @@ def main():
 
 if __name__ == "__main__":
 
-    main()
+    main(os.getenv("SAMPLE_MODE", "all"))
