@@ -949,8 +949,7 @@ def vfv_health(now, session):
     return (
         "🇺🇸 <b>VFV — S&amp;P 500</b>\n"
         f"Down from peak: <b>{drawdown:.2f}%</b>\n"
-        f"{meter}\n"
-        f"<b>{status}</b>\n"
+        f"{meter} <b>{status}</b>\n"
         f"Data: {quote_label}"
     )
 
@@ -1013,8 +1012,7 @@ def qqc_health(now, session):
     return (
         "💻 <b>QQC — NASDAQ 100</b>\n"
         f"Down from peak: <b>{drawdown:.2f}%</b>\n"
-        f"{meter}\n"
-        f"<b>{status}</b>\n"
+        f"{meter} <b>{status}</b>\n"
         f"Data: {quote_label}"
     )
 
@@ -1075,7 +1073,7 @@ def combined_health_message(vfv_message, now, session, gold_status, mnt_nav_stat
     return (
         "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n"
         + vfv_message
-        + "\n\n──────────────\n\n" + qqc_health(now, session)
+        + "\n──────────────\n\n" + qqc_health(now, session)
         + report_footer(now, gold_status, mnt_nav_status)
     )
 
