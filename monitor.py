@@ -117,6 +117,7 @@ def load_state():
         "gold_alert_last_sent": "",
         "vfv_report_last_sent": "",
         "vfv_last_announced_peak": 0,
+        "vfv_ath_alert_last_sent": "",
         "mnt_premium_alert_last_sent": "",
         "mnt_discount_alert_last_sent": "",
         "mnt_nav_report_last_sent": "",
@@ -152,6 +153,7 @@ def validate_state(state):
             invalid("vfv_last_announced_peak")
 
     daily_keys = (
+        "vfv_ath_alert_last_sent",
         "gold_alert_last_sent",
         "qqc_decline_alert_last_sent",
         "qqc_increase_alert_last_sent",
@@ -940,41 +942,59 @@ def etf_drawdown(symbol, now, session):
     return drawdown, peak, previous_peak, quote_label
 
 
-def vfv_health(state, now, session):
-    drawdown, peak, previous_peak, quote_label = etf_drawdown(VFV_SYMBOL, now, session)
+def vfv_health(now, session):
+    """Routine drawdown only; ATH celebrations are sent independently."""
+    drawdown, _, _, quote_label = etf_drawdown(VFV_SYMBOL, now, session)
     meter, status = health_meter(drawdown)
-
-    last_announced_peak = float(
-        state.get("vfv_last_announced_peak", 0)
-    )
-
-    new_peak = (
-            round(peak, 2) > round(previous_peak, 2)
-            and round(peak, 2) > round(last_announced_peak, 2)
-    )
-
-    lines = [
-        "📊 <b>VFV HEALTH CHECK</b>"
-    ]
-
-    if new_peak:
-        lines.extend([
-            "🎉🎉 CONGRATULATIONS!",
-            "VFV reached a new all-time high!",
-            ""
-        ])
-
-    lines.extend([
-        f"Down from peak: <b>{drawdown:.2f}%</b>",
-        meter,
-        f"Status: <b>{status}</b>",
-        f"Data: {quote_label}"
-    ])
-
     return (
-        "\n".join(lines),
-        peak if new_peak else None
+        "🇺🇸 <b>VFV — S&amp;P 500</b>\n\n"
+        f"Down from peak: <b>{drawdown:.2f}%</b>\n"
+        f"{meter}\n"
+        f"Status: <b>{status}</b>\n"
+        f"Data: {quote_label}"
     )
+
+
+def vfv_ath(state, now, session):
+    """Check VFV for a new all-time high, at most one alert per trading day."""
+    market_open_time = session.iloc[0]["market_open"]
+    market_close_time = session.iloc[0]["market_close"]
+    if not market_open_time <= now < market_close_time:
+        return "Market closed"
+
+    today = now.date().isoformat()
+    key = "vfv_ath_alert_last_sent"
+    if state.get(key) == today:
+        return "Alert already sent"
+
+    try:
+        _, peak, previous_peak, _ = etf_drawdown(VFV_SYMBOL, now, session)
+    except Exception as exc:
+        print(f"VFV ATH check unavailable ({type(exc).__name__}); will retry")
+        return "Unavailable"
+
+    # Compare at the displayed cent precision, and preserve the legacy
+    # announced-high guard so a previously celebrated peak is not repeated.
+    last_announced_peak = state.get("vfv_last_announced_peak", 0)
+    previous_high = Decimal(str(max(round(previous_peak, 2), round(last_announced_peak, 2))))
+    new_high = Decimal(str(round(peak, 2)))
+    if new_high <= previous_high:
+        return "Operational"
+
+    increase = new_high - previous_high
+    increase_pct = increase / previous_high * Decimal("100")
+    send_telegram(
+        "🎉🎉 <b>CONGRATULATIONS!</b>\n\n"
+        "🇺🇸 <b>VFV — NEW ALL-TIME HIGH 🚀</b>\n\n"
+        f"Previous high: <b>${previous_high:.2f}</b> CAD\n\n"
+        f"🏆 New high: <b>${new_high:.2f}</b> CAD\n\n"
+        f"Increase: <b>+${increase:.2f} (+{increase_pct:.2f}%)</b>\n\n"
+        f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
+    )
+    state[key] = today
+    state["vfv_last_announced_peak"] = peak
+    save_state(state)
+    return "Alert sent"
 
 
 def qqc_health(now, session):
@@ -984,14 +1004,14 @@ def qqc_health(now, session):
     except Exception as exc:
         print(f"QQC health check unavailable: {type(exc).__name__}")
         return (
-            "⚠️ <b>QQC HEALTH CHECK</b>\n"
-            "QQC data unavailable.\n"
+            "💻 <b>QQC — NASDAQ 100</b>\n\n"
+            "⚠️ QQC data unavailable.\n"
             "Drawdown could not be verified."
         )
 
     meter, status = health_meter(drawdown)
     return (
-        "📊 <b>QQC HEALTH CHECK</b>\n"
+        "💻 <b>QQC — NASDAQ 100</b>\n\n"
         f"Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
         f"Status: <b>{status}</b>\n"
@@ -1049,6 +1069,15 @@ def report_footer(now, gold_status, mnt_nav_status):
     return "\n\n" + "\n".join(lines)
 
 
+def combined_health_message(vfv_message, now, session, gold_status, mnt_nav_status):
+    return (
+        "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n"
+        + vfv_message
+        + "\n\n\n" + qqc_health(now, session)
+        + report_footer(now, gold_status, mnt_nav_status)
+    )
+
+
 def report(state, now, session, gold_status, mnt_nav_status):
 
     today = now.date().isoformat()
@@ -1072,13 +1101,9 @@ def report(state, now, session, gold_status, mnt_nav_status):
         print("Report already sent.")
         return
 
-    new_peak = None
-
     try:
 
-        message, new_peak = vfv_health(
-            state, now, session
-        )
+        message = vfv_health(now, session)
 
     except Exception as exc:
 
@@ -1087,8 +1112,8 @@ def report(state, now, session, gold_status, mnt_nav_status):
         if state.get("vfv_fail_alert_sent") != slot:
 
             message = (
-                "⚠️ <b>VFV HEALTH CHECK</b>\n"
-                "VFV data unavailable.\n"
+                "🇺🇸 <b>VFV — S&amp;P 500</b>\n\n"
+                "⚠️ VFV data unavailable.\n"
                 "Drawdown could not be verified.\n"
                 "Will retry on the next run."
             )
@@ -1099,8 +1124,7 @@ def report(state, now, session, gold_status, mnt_nav_status):
             #         now, session
             #     )
 
-            message += "\n\n" + qqc_health(now, session)
-            message += report_footer(now, gold_status, mnt_nav_status)
+            message = combined_health_message(message, now, session, gold_status, mnt_nav_status)
 
             send_telegram(message)
 
@@ -1115,14 +1139,9 @@ def report(state, now, session, gold_status, mnt_nav_status):
     #         now, session
     #     )
 
-    message += "\n\n" + qqc_health(now, session)
-    message += report_footer(now, gold_status, mnt_nav_status)
+    message = combined_health_message(message, now, session, gold_status, mnt_nav_status)
 
     send_telegram(message)
-
-    if new_peak is not None:
-
-        state["vfv_last_announced_peak"] = new_peak
 
     state["vfv_report_last_sent"] = slot
 
@@ -1136,7 +1155,7 @@ def log_remaining_etf_prices(now, session, quote_cache, vfv_report_sent):
 
     for symbol in ("QQC.TO", VFV_SYMBOL):
         # get_price already logged the quote if a QQC alert check fetched it
-        # or if the intraday VFV report successfully completed this run.
+        # or if the intraday VFV report/ATH check already fetched it.
         if symbol in quote_cache or (symbol == VFV_SYMBOL and vfv_report_sent):
             continue
         try:
@@ -1281,6 +1300,14 @@ def main():
             print(f"{name} increase monitor failed: {type(exc).__name__}")
             errors.append(f"{name.lower()}_increase")
 
+    # Separate VFV ATH check on every open-market run until an alert is sent.
+    vfv_ath_status = None
+    try:
+        vfv_ath_status = vfv_ath(state, now, session)
+    except Exception as exc:
+        print(f"VFV ATH monitor failed: {type(exc).__name__}")
+        errors.append("vfv_ath")
+
     # VFV report at 12:00 PM (retry on later runs if needed)
     prior_vfv_report = state.get("vfv_report_last_sent")
     try:
@@ -1302,6 +1329,7 @@ def main():
     log_remaining_etf_prices(
         now, session, etf_quote_cache,
         state.get("vfv_report_last_sent") != prior_vfv_report
+        or vfv_ath_status in ("Operational", "Alert sent")
     )
 
     try:

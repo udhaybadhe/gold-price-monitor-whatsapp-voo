@@ -108,6 +108,12 @@ def sample_vfv(
             m.report({}, now, session, status, nav_status)
 
 
+def sample_vfv_ath():
+    now = at(14, 0)
+    with patch.object(m, "etf_drawdown", return_value=(0.0, 163.00, 162.45, "01:55 PM ET")):
+        m.vfv_ath({}, now, session)
+
+
 # =====================================
 # MNT NAV SAMPLES
 # =====================================
@@ -244,8 +250,8 @@ def main():
         # 10. VFV severe decline
         sample_vfv(at(12, 0), drawdown=20.15)
 
-        # 11. VFV new all-time high
-        sample_vfv(at(12, 0), new_high=True)
+        # 11. Standalone VFV all-time-high notification (no QQC section)
+        sample_vfv_ath()
 
         # 12. VFV daily report unavailable
         sample_vfv(at(12, 0), unavailable=True)

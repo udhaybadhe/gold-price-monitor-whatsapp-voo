@@ -10,6 +10,7 @@ from test_inav_monitor import DAY, monitor, session_for
 class QQCIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(monitor, "log_remaining_etf_prices"))
+        self.enterContext(patch.object(monitor, "vfv_ath", return_value="Operational"))
 
     def test_main_uses_yaml_threshold(self):
         state = {}
