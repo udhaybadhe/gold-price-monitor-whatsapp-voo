@@ -34,8 +34,8 @@ VFV_SYMBOL = "VFV.TO"
 
 REPORT_TIMES = ((12, 0),)
 
-MAX_PRICE_AGE = 60
-MAX_TIME_DIFFERENCE = 30
+MAX_PRICE_AGE = 20
+MAX_TIME_DIFFERENCE = 5
 WAITING_FOR_QUOTES = "Waiting for fresh quotes"
 
 MNT_NAV_URL = "https://www.reserves.mint.ca/tsx_gold/investors/net-asset-value/"
