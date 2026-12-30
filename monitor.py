@@ -948,7 +948,7 @@ def vfv_health(now, session):
     meter, status = health_meter(drawdown)
     return (
         "🇺🇸 <b>VFV — S&amp;P 500</b>\n"
-        f"📉 Down from peak: <b>{drawdown:.2f}%</b>\n"
+        f"Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
         f"{'✅' if status == 'NORMAL' else '⚠️'} Status: <b>{status}</b>\n"
         f"Data: {quote_label}"
@@ -1012,7 +1012,7 @@ def qqc_health(now, session):
     meter, status = health_meter(drawdown)
     return (
         "💻 <b>QQC — NASDAQ 100</b>\n"
-        f"📉 Down from peak: <b>{drawdown:.2f}%</b>\n"
+        f"Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
         f"{'✅' if status == 'NORMAL' else '⚠️'} Status: <b>{status}</b>\n"
         f"Data: {quote_label}"
