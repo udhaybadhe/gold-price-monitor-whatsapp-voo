@@ -720,16 +720,16 @@ class MonitorTests(unittest.TestCase):
 
     def test_vfv_meter_all_thresholds(self):
         for decline, expected_meter, expected_status in (
-            (0, "🟢🟢🟢🟢", "NORMAL"),
-            (4.99, "🟢🟢🟢🟢", "NORMAL"),
-            (5, "🔴🟢🟢🟢", "MILD DECLINE"),
-            (9.99, "🔴🟢🟢🟢", "MILD DECLINE"),
-            (10, "🔴🔴🟢🟢", "SIGNIFICANT DECLINE"),
-            (14.99, "🔴🔴🟢🟢", "SIGNIFICANT DECLINE"),
-            (15, "🔴🔴🔴🟢", "MAJOR DECLINE"),
-            (19.99, "🔴🔴🔴🟢", "MAJOR DECLINE"),
-            (20, "🔴🔴🔴🔴", "SEVERE DECLINE"),
-            (25, "🔴🔴🔴🔴", "SEVERE DECLINE"),
+            (0, "🟢 🟢 🟢 🟢", "NORMAL"),
+            (4.99, "🟢 🟢 🟢 🟢", "NORMAL"),
+            (5, "🔴 🟢 🟢 🟢", "MILD DECLINE"),
+            (9.99, "🔴 🟢 🟢 🟢", "MILD DECLINE"),
+            (10, "🔴 🔴 🟢 🟢", "SIGNIFICANT DECLINE"),
+            (14.99, "🔴 🔴 🟢 🟢", "SIGNIFICANT DECLINE"),
+            (15, "🔴 🔴 🔴 🟢", "MAJOR DECLINE"),
+            (19.99, "🔴 🔴 🔴 🟢", "MAJOR DECLINE"),
+            (20, "🔴 🔴 🔴 🔴", "SEVERE DECLINE"),
+            (25, "🔴 🔴 🔴 🔴", "SEVERE DECLINE"),
         ):
             with self.subTest(decline=decline):
                 self.assertEqual(monitor.health_meter(decline), (expected_meter, expected_status))
@@ -744,7 +744,7 @@ class MonitorTests(unittest.TestCase):
                 message = monitor.vfv_health(DAY, self.session)
         self.assertNotIn("CONGRATULATIONS!", message)
         self.assertIn("<b>0.00%</b>", message)
-        self.assertIn("Status: <b>NORMAL</b>", message)
+        self.assertIn("<b>NORMAL</b>", message)
 
     def test_vfv_ath_afternoon_once_per_day_independent_of_report(self):
         self.state["vfv_report_last_sent"] = "2026-12-29 12:00"
@@ -827,8 +827,8 @@ class MonitorTests(unittest.TestCase):
         ticker.assert_called_once_with("QQC.TO")
         price.assert_called_once_with("QQC.TO", DAY, self.session)
         self.assertIn("<b>12.35%</b>", message)
-        self.assertIn("🔴🔴🟢🟢", message)
-        self.assertIn("Status: <b>SIGNIFICANT DECLINE</b>", message)
+        self.assertIn("🔴 🔴 🟢 🟢", message)
+        self.assertIn("<b>SIGNIFICANT DECLINE</b>", message)
         self.assertIn("Data: 12:25 PM ET", message)
 
     def test_qqc_at_new_high_has_zero_drawdown(self):
@@ -841,7 +841,7 @@ class MonitorTests(unittest.TestCase):
         ):
             message = monitor.qqc_health(DAY, self.session)
         self.assertIn("<b>0.00%</b>", message)
-        self.assertIn("🟢🟢🟢🟢", message)
+        self.assertIn("🟢 🟢 🟢 🟢", message)
 
     def test_combined_report_no_duplicate_or_early_qqc_checks(self):
         with patch.object(monitor, "vfv_health", return_value="VFV OK"), patch.object(
@@ -867,15 +867,15 @@ class MonitorTests(unittest.TestCase):
         self.send.assert_called_once_with(
             "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n"
             "🇺🇸 <b>VFV — S&amp;P 500</b>\n"
-            "📉 Down from peak: <b>0.00%</b>\n"
-            "🟢🟢🟢🟢\n"
-            "✅ Status: <b>NORMAL</b>\n"
+            "Down from peak: <b>0.00%</b>\n"
+            "🟢 🟢 🟢 🟢\n"
+            "<b>NORMAL</b>\n"
             "Data: 11:45 AM ET\n\n"
             "──────────────\n\n"
             "💻 <b>QQC — NASDAQ 100</b>\n"
-            "📉 Down from peak: <b>12.35%</b>\n"
-            "🔴🔴🟢🟢\n"
-            "⚠️ Status: <b>SIGNIFICANT DECLINE</b>\n"
+            "Down from peak: <b>12.35%</b>\n"
+            "🔴 🔴 🟢 🟢\n"
+            "<b>SIGNIFICANT DECLINE</b>\n"
             "Data: 11:45 AM ET\n\n"
             "🕒 Checked: 2026-12-29 12:00 PM ET"
         )

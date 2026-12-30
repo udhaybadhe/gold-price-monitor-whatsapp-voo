@@ -950,6 +950,7 @@ def vfv_health(now, session):
         "🇺🇸 <b>VFV — S&amp;P 500</b>\n"
         f"Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
+        f"<b>{status}</b>\n"
         f"Data: {quote_label}"
     )
 
@@ -1013,6 +1014,7 @@ def qqc_health(now, session):
         "💻 <b>QQC — NASDAQ 100</b>\n"
         f"Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
+        f"<b>{status}</b>\n"
         f"Data: {quote_label}"
     )
 
