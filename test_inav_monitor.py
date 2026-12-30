@@ -571,7 +571,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_vfv_report_omits_waiting_for_quotes_not_genuine_errors(self):
         waiting = monitor.WAITING_FOR_QUOTES
-        for result in (("VFV OK", None), ValueError("unavailable")):
+        for result in ("VFV OK", ValueError("unavailable")):
             with self.subTest(result=result), patch.object(monitor, "vfv_health") as health:
                 if isinstance(result, ValueError):
                     health.side_effect = result
@@ -699,7 +699,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_report_noon_recovers_on_later_run(self):
         with patch.object(monitor, "vfv_health", side_effect=[
-            ValueError("unavailable"), ValueError("unavailable"), ("RECOVERED", None)
+            ValueError("unavailable"), ValueError("unavailable"), "RECOVERED"
         ]):
             monitor.report(self.state, DAY.replace(minute=0), self.session, "Operational", "Operational")
             monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=15), self.session, "Operational", "Operational")
@@ -709,7 +709,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_report_delivery_failure_not_marked_sent(self):
         self.send.side_effect = RuntimeError("mock Telegram failure")
-        with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)):
+        with patch.object(monitor, "vfv_health", return_value="VFV OK"):
             with self.assertRaises(RuntimeError):
                 monitor.report(self.state, DAY.replace(minute=0), self.session, "Operational", "Operational")
         self.assertNotIn("vfv_report_last_sent", self.state)
@@ -731,21 +731,71 @@ class MonitorTests(unittest.TestCase):
             with self.subTest(decline=decline):
                 self.assertEqual(monitor.health_meter(decline), (expected_meter, expected_status))
 
-    def test_vfv_ath_and_drawdown(self):
+    def test_vfv_health_ath_is_zero_drawdown_without_celebration(self):
         history = pd.DataFrame(
             {"High": [100.0, 105.0], "Close": [99.0, 105.0]},
             index=pd.DatetimeIndex([DAY - timedelta(days=1), DAY])
         )
         with patch.object(monitor.yf, "Ticker", return_value=SimpleNamespace(history=lambda **kw: history)):
             with patch.object(monitor, "report_price", return_value=(D("105"), "12:30 PM ET")):
-                message, peak = monitor.vfv_health({}, DAY, self.session)
-                self.assertIn("CONGRATULATIONS!", message)
-                self.assertIn("<b>0.00%</b>", message)
-                self.assertIn("Status: <b>NORMAL</b>", message)
-                self.assertEqual(peak, 105.0)
-                message, peak = monitor.vfv_health({"vfv_last_announced_peak":105}, DAY, self.session)
-                self.assertNotIn("CONGRATULATIONS!", message)
-                self.assertIsNone(peak)
+                message = monitor.vfv_health(DAY, self.session)
+        self.assertNotIn("CONGRATULATIONS!", message)
+        self.assertIn("<b>0.00%</b>", message)
+        self.assertIn("Status: <b>NORMAL</b>", message)
+
+    def test_vfv_ath_afternoon_once_per_day_independent_of_report(self):
+        self.state["vfv_report_last_sent"] = "2026-12-29 12:00"
+        noon = DAY.replace(minute=0)
+        afternoon = noon.replace(hour=14)
+        tomorrow = afternoon + timedelta(days=1)
+        with patch.object(monitor, "etf_drawdown", side_effect=[
+            (1.0, 100.0, 100.0, "12:00 PM ET"),
+            (0.0, 105.0, 100.0, "02:00 PM ET"),
+            (0.0, 106.0, 105.0, "02:00 PM ET"),
+        ]) as drawdown:
+            self.assertEqual(monitor.vfv_ath(self.state, noon, self.session), "Operational")
+            self.send.assert_not_called()
+            self.assertEqual(monitor.vfv_ath(self.state, afternoon, self.session), "Alert sent")
+            self.assertEqual(monitor.vfv_ath(self.state, afternoon + timedelta(minutes=5), self.session), "Alert already sent")
+            self.assertEqual(monitor.vfv_ath(self.state, tomorrow, session_for(tomorrow)), "Alert sent")
+        self.assertEqual(self.send.call_count, 2)
+        self.assertEqual(drawdown.call_count, 3)
+        self.assertTrue(all(call.args[0] == "VFV.TO" for call in drawdown.call_args_list))
+        self.assertIn("New high: <b>$105.00</b> CAD", self.send.call_args_list[0].args[0])
+        self.assertNotIn("QQC", self.send.call_args_list[0].args[0])
+        self.assertEqual(self.state["vfv_ath_alert_last_sent"], tomorrow.date().isoformat())
+        self.assertEqual(self.state["vfv_last_announced_peak"], 106.0)
+        self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 12:00")
+
+    def test_vfv_ath_legacy_peak_and_stale_data_are_silent(self):
+        self.state["vfv_last_announced_peak"] = 105.0
+        with patch.object(monitor, "etf_drawdown", side_effect=[
+            (0.0, 105.0, 100.0, "12:00 PM ET"),
+            ValueError("Stale price"),
+            (0.0, 105.01, 100.0, "12:30 PM ET"),
+        ]):
+            self.assertEqual(monitor.vfv_ath(self.state, DAY, self.session), "Operational")
+            self.assertEqual(monitor.vfv_ath(self.state, DAY, self.session), "Unavailable")
+            self.send.assert_not_called()
+            self.save.assert_not_called()
+            self.assertEqual(monitor.vfv_ath(self.state, DAY, self.session), "Alert sent")
+        self.send.assert_called_once()
+
+    def test_vfv_ath_not_checked_outside_session(self):
+        with patch.object(monitor, "etf_drawdown") as drawdown:
+            for hour in (8, 16, 17):
+                self.assertEqual(monitor.vfv_ath(self.state, DAY.replace(hour=hour), self.session), "Market closed")
+            drawdown.assert_not_called()
+        self.send.assert_not_called()
+
+    def test_vfv_ath_failed_delivery_does_not_mark_sent(self):
+        self.send.side_effect = RuntimeError("Telegram failed")
+        with patch.object(monitor, "etf_drawdown", return_value=(0.0, 105.0, 100.0, "12:00 PM ET")):
+            with self.assertRaises(RuntimeError):
+                monitor.vfv_ath(self.state, DAY, self.session)
+        self.assertNotIn("vfv_ath_alert_last_sent", self.state)
+        self.assertNotIn("vfv_last_announced_peak", self.state)
+        self.save.assert_not_called()
 
     def test_qqc_uses_own_peak_and_health_meter(self):
         history = pd.DataFrame(
@@ -776,7 +826,7 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("🟢🟢🟢🟢", message)
 
     def test_combined_report_no_duplicate_or_early_qqc_checks(self):
-        with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)), patch.object(
+        with patch.object(monitor, "vfv_health", return_value="VFV OK"), patch.object(
             monitor, "qqc_health", return_value="QQC OK"
         ) as qqc:
             monitor.report(self.state, DAY.replace(hour=11), self.session, "Operational", "Operational")
@@ -789,7 +839,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 12:00")
         self.assertNotIn("qqc_decline_alert_last_sent", self.state)
 
-    def test_combined_report_compact_spacing_on_vfv_all_time_high(self):
+    def test_combined_report_compact_spacing_without_ath_celebration(self):
         now = DAY.replace(minute=0)
         with patch.object(monitor, "etf_drawdown", side_effect=[
             (0.0, 101.0, 100.0, "11:45 AM ET"),
@@ -798,8 +848,6 @@ class MonitorTests(unittest.TestCase):
             monitor.report(self.state, now, self.session, "Operational", "Operational")
         self.send.assert_called_once_with(
             "📊 <b>VFV HEALTH CHECK</b>\n"
-            "🎉🎉 CONGRATULATIONS!\n"
-            "VFV reached a new all-time high!\n\n"
             "Down from peak: <b>0.00%</b>\n"
             "🟢🟢🟢🟢\n"
             "Status: <b>NORMAL</b>\n"
@@ -813,7 +861,7 @@ class MonitorTests(unittest.TestCase):
         )
 
     def test_qqc_failure_does_not_block_vfv_or_duplicate_report(self):
-        with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)), patch.object(
+        with patch.object(monitor, "vfv_health", return_value="VFV OK"), patch.object(
             monitor, "etf_drawdown", side_effect=ValueError("Stale quote")
         ):
             monitor.report(self.state, DAY, self.session, "Operational", "Operational")
@@ -843,7 +891,7 @@ class MonitorTests(unittest.TestCase):
         self.assertNotIn("MNT NAV monitor: <b>Operational</b>", message)
 
     def test_vfv_once_daily_at_or_after_noon(self):
-        with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)) as health, patch.object(
+        with patch.object(monitor, "vfv_health", return_value="VFV OK") as health, patch.object(
             monitor, "gold_price_summary"
         ) as summary:
             for hour, minute in ((9, 45), (10, 0), (10, 15), (11, 59)):
@@ -877,7 +925,7 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("Checked:", message)
 
     def test_vfv_report_shows_unavailable_nav_health(self):
-        with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)):
+        with patch.object(monitor, "vfv_health", return_value="VFV OK"):
             monitor.report(self.state, DAY, self.session, "Operational", "Unavailable - stale")
         self.send.assert_called_once()
         self.assertIn("MNT NAV monitor: <b>Unavailable - stale</b>", self.send.call_args.args[0])
@@ -885,7 +933,7 @@ class MonitorTests(unittest.TestCase):
     def test_vfv_legacy_morning_slot_does_not_block_noon_report(self):
         self.state["vfv_report_last_sent"] = "2026-12-29 10:00"
         self.state["vfv_fail_alert_sent"] = "2026-12-29 10:00"
-        with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)):
+        with patch.object(monitor, "vfv_health", return_value="VFV OK"):
             monitor.report(self.state, DAY.replace(minute=0), self.session, "Skipped - stale or unavailable quotes", "Operational")
         self.send.assert_called_once()
         self.assertIn("Gold monitor: <b>Skipped - stale or unavailable quotes</b>", self.send.call_args.args[0])
@@ -909,7 +957,7 @@ class MonitorTests(unittest.TestCase):
             for call in self.send.call_args_list:
                 self.assertIn("Will retry", call.args[0])
                 self.assert_vfv_report_has_no_gold_prices(call.args[0])
-            with patch.object(monitor, "vfv_health", return_value=("RECOVERED", None)):
+            with patch.object(monitor, "vfv_health", return_value="RECOVERED"):
                 monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=30), self.session, "Operational", "Operational")
                 monitor.report(self.state, DAY.replace(minute=0) + timedelta(minutes=45), self.session, "Operational", "Operational")
             summary.assert_not_called()
@@ -1051,6 +1099,26 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(history.gold_row["difference_cad"], "")
         self.assertEqual(history.nav_row["premium_discount_pct"], "")
 
+    def test_main_checks_independent_vfv_ath_after_noon_report(self):
+        now = DAY.replace(hour=14, minute=0)
+        self.state["vfv_report_last_sent"] = "2026-12-29 12:00"
+        with patch.object(monitor, "datetime") as clock, patch.object(
+            monitor, "market_session", return_value=self.session
+        ), patch.object(monitor, "load_state", return_value=self.state), patch.dict(
+            os.environ, {"TEST_MODE": "false"}
+        ), patch.object(monitor, "gold", return_value="Operational"), patch.object(
+            monitor, "mnt_nav", return_value="Operational"
+        ), patch.object(
+            monitor, "etf_drawdown", return_value=(0.0, 105.0, 100.0, "01:55 PM ET")
+        ) as drawdown:
+            clock.now.return_value = now
+            monitor.main()
+            monitor.main()
+        drawdown.assert_called_once_with("VFV.TO", now, self.session)
+        self.send.assert_called_once()
+        self.assertIn("New high: <b>$105.00</b> CAD", self.send.call_args.args[0])
+        self.assertNotIn("QQC", self.send.call_args.args[0])
+
     def test_main_normal_noon_sends_only_one_combined_health_report(self):
         with patch.object(monitor, "datetime") as clock, patch.object(
             monitor, "market_session", return_value=self.session
@@ -1058,7 +1126,7 @@ class MonitorTests(unittest.TestCase):
             os.environ, {"TEST_MODE": "false"}
         ), patch.object(monitor, "gold", return_value="Operational"), patch.object(
             monitor, "get_mnt_nav", return_value=self.nav_value("1.00")
-        ), patch.object(monitor, "vfv_health", return_value=("VFV OK", None)):
+        ), patch.object(monitor, "vfv_health", return_value="VFV OK"):
             clock.now.return_value = DAY
             monitor.main()
             monitor.main()
@@ -1078,7 +1146,7 @@ class MonitorTests(unittest.TestCase):
             (D("54.00"), later), (D("56.00"), later),
         ]), patch.object(monitor, "get_mnt_nav", side_effect=[
             self.nav_value("1.00", DAY), self.nav_value("1.50", later)
-        ]), patch.object(monitor, "vfv_health", return_value=("VFV OK", None)):
+        ]), patch.object(monitor, "vfv_health", return_value="VFV OK"):
             for now, run_id in ((DAY, "100"), (later, "101")):
                 clock.now.return_value = now
                 with patch.dict(os.environ, {"GITHUB_RUN_ID": run_id}):
@@ -1096,7 +1164,7 @@ class MonitorTests(unittest.TestCase):
             os.environ, {"TEST_MODE": "false"}
         ), patch.object(monitor, "gold", return_value="Operational"), patch.object(
             monitor, "mnt_nav", side_effect=RuntimeError("unexpected")
-        ), patch.object(monitor, "vfv_health", return_value=("VFV OK", None)):
+        ), patch.object(monitor, "vfv_health", return_value="VFV OK"):
             clock.now.return_value = DAY
             with self.assertRaises(SystemExit):
                 monitor.main()
@@ -1217,6 +1285,7 @@ class StateTests(unittest.TestCase):
             [],
             None,
             {"mnt_above": "false"},
+            {"vfv_ath_alert_last_sent": "invalid"},
             {"vfv_last_announced_peak": -1},
             {"vfv_last_announced_peak": float("nan")},
             {"vfv_last_announced_peak": True},

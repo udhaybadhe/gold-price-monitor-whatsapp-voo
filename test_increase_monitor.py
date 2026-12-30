@@ -10,6 +10,7 @@ from test_inav_monitor import DAY, monitor, session_for
 class IncreaseIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(monitor, "log_remaining_etf_prices"))
+        self.enterContext(patch.object(monitor, "vfv_ath", return_value="Operational"))
 
     def test_increase_settings_and_independent_switches(self):
         for qqc_enabled, xchp_enabled in ((True, True), (True, False), (False, True), (False, False)):
