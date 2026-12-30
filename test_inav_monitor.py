@@ -789,6 +789,29 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 12:00")
         self.assertNotIn("qqc_decline_alert_last_sent", self.state)
 
+    def test_combined_report_compact_spacing_on_vfv_all_time_high(self):
+        now = DAY.replace(minute=0)
+        with patch.object(monitor, "etf_drawdown", side_effect=[
+            (0.0, 101.0, 100.0, "11:45 AM ET"),
+            (12.35, 100.0, 100.0, "11:45 AM ET"),
+        ]):
+            monitor.report(self.state, now, self.session, "Operational", "Operational")
+        self.send.assert_called_once_with(
+            "📊 <b>VFV HEALTH CHECK</b>\n"
+            "🎉🎉 CONGRATULATIONS!\n"
+            "VFV reached a new all-time high!\n\n"
+            "Down from peak: <b>0.00%</b>\n"
+            "🟢🟢🟢🟢\n"
+            "Status: <b>NORMAL</b>\n"
+            "Data: 11:45 AM ET\n\n"
+            "📊 <b>QQC HEALTH CHECK</b>\n"
+            "Down from peak: <b>12.35%</b>\n"
+            "🔴🔴🟢🟢\n"
+            "Status: <b>SIGNIFICANT DECLINE</b>\n"
+            "Data: 11:45 AM ET\n\n"
+            "Checked: 2026-12-29 12:00 PM ET"
+        )
+
     def test_qqc_failure_does_not_block_vfv_or_duplicate_report(self):
         with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)), patch.object(
             monitor, "etf_drawdown", side_effect=ValueError("Stale quote")
