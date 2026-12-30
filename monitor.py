@@ -393,7 +393,7 @@ def gold(state, now, session, history=None):
     elif is_above and last_sent != today:
 
         message = (
-            "🚨🚨🚨 ALERT! ALERT! ALERT!\n\n"
+            "🚨🚨🚨 ALERT! ALERT! ALERT!\n"
             "MNT IS ABOVE ZGLD!\n\n"
             f"MNT: <b>${mnt:.2f}</b> CAD\n"
             f"ZGLD: <b>${zgld:.2f}</b> CAD\n"
@@ -947,7 +947,7 @@ def vfv_health(now, session):
     drawdown, _, _, quote_label = etf_drawdown(VFV_SYMBOL, now, session)
     meter, status = health_meter(drawdown)
     return (
-        "🇺🇸 <b>VFV — S&amp;P 500</b>\n\n"
+        "🇺🇸 <b>VFV — S&amp;P 500</b>\n"
         f"Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
         f"Status: <b>{status}</b>\n"
@@ -984,10 +984,10 @@ def vfv_ath(state, now, session):
     increase = new_high - previous_high
     increase_pct = increase / previous_high * Decimal("100")
     send_telegram(
-        "🎉🎉 <b>CONGRATULATIONS!</b>\n\n"
+        "🎉🎉 <b>CONGRATULATIONS!</b>\n"
         "🇺🇸 <b>VFV — NEW ALL-TIME HIGH 🚀</b>\n\n"
-        f"Previous high: <b>${previous_high:.2f}</b> CAD\n\n"
-        f"🏆 New high: <b>${new_high:.2f}</b> CAD\n\n"
+        f"Previous high: <b>${previous_high:.2f}</b> CAD\n"
+        f"🏆 New high: <b>${new_high:.2f}</b> CAD\n"
         f"Increase: <b>+${increase:.2f} (+{increase_pct:.2f}%)</b>\n\n"
         f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
     )
@@ -1004,14 +1004,14 @@ def qqc_health(now, session):
     except Exception as exc:
         print(f"QQC health check unavailable: {type(exc).__name__}")
         return (
-            "💻 <b>QQC — NASDAQ 100</b>\n\n"
+            "💻 <b>QQC — NASDAQ 100</b>\n"
             "⚠️ QQC data unavailable.\n"
             "Drawdown could not be verified."
         )
 
     meter, status = health_meter(drawdown)
     return (
-        "💻 <b>QQC — NASDAQ 100</b>\n\n"
+        "💻 <b>QQC — NASDAQ 100</b>\n"
         f"Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
         f"Status: <b>{status}</b>\n"
@@ -1073,7 +1073,7 @@ def combined_health_message(vfv_message, now, session, gold_status, mnt_nav_stat
     return (
         "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n"
         + vfv_message
-        + "\n\n\n" + qqc_health(now, session)
+        + "\n──────────────\n" + qqc_health(now, session)
         + report_footer(now, gold_status, mnt_nav_status)
     )
 
@@ -1112,7 +1112,7 @@ def report(state, now, session, gold_status, mnt_nav_status):
         if state.get("vfv_fail_alert_sent") != slot:
 
             message = (
-                "🇺🇸 <b>VFV — S&amp;P 500</b>\n\n"
+                "🇺🇸 <b>VFV — S&amp;P 500</b>\n"
                 "⚠️ VFV data unavailable.\n"
                 "Drawdown could not be verified.\n"
                 "Will retry on the next run."
@@ -1206,7 +1206,7 @@ def main():
 
             send_telegram(
                 "🏖️ TSX MARKET HOLIDAY\n\n"
-                "Canadian stock market is closed today.\n\n"
+                "Canadian stock market is closed today.\n"
                 "✅ Monitor is running successfully.\n"
                 "⏸️ Gold monitoring paused.\n"
                 "⏸️ VFV health reports paused.\n\n"
