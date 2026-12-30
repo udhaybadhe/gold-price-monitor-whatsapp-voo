@@ -36,7 +36,7 @@ jobs:
         id: monitor
         env:
           QQC_ALERT_ENABLED: "true"
-          QQC_DECLINE_PCT: "0.2"
+          QQC_DECLINE_PCT: "3"
           QQC_INCREASE_ALERT_ENABLED: "false"
           QQC_INCREASE_PCT: "3"
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
