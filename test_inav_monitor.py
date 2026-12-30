@@ -1231,6 +1231,26 @@ class MonitorTests(unittest.TestCase):
         self.send.assert_not_called()
 
 
+    def test_manual_weekly_sample_sends_once_without_real_state(self):
+        import sample_notifications as samples
+        with patch.object(samples, "original_send") as delivery, patch.object(
+            samples.time, "sleep"
+        ), patch.object(monitor, "load_state") as load, patch.object(
+            monitor, "save_state"
+        ) as save, patch.object(monitor.RunPriceHistory, "persist") as persist:
+            samples.main("weekly")
+        delivery.assert_called_once()
+        message = delivery.call_args.args[0]
+        self.assertTrue(message.startswith("🧪 SAMPLE NOTIFICATION\n\n"))
+        self.assertIn("MNT vs ZGLD: <b>4/5</b>", message)
+        self.assertIn("MNT vs iNAV: <b>5/5</b>", message)
+        self.assertIn("No valid check: Dec 15", message)
+        self.assertIn("<b>REVIEW NEEDED</b>", message)
+        load.assert_not_called()
+        save.assert_not_called()
+        persist.assert_not_called()
+
+
 class PriceHistoryTests(unittest.TestCase):
     def setUp(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
