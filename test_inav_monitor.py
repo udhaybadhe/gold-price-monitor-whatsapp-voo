@@ -622,6 +622,7 @@ class MonitorTests(unittest.TestCase):
                 self.assertNotIn("Daily 12:00 PM", message)
                 self.assertIn("</b>\n\nMNT Price:", message)
                 self.assertIn("MNT quote: 11:00 AM ET\n\nChecked:", message)
+                self.assertIn("</b>\n\n\niNAV row time:", message)
 
     def test_nav_skips_after_close(self):
         now = DAY.replace(hour=16, minute=0)
@@ -774,11 +775,11 @@ class MonitorTests(unittest.TestCase):
         with patch.object(monitor, "etf_drawdown", return_value=(0.0, 163.00, 162.45, "01:59 PM ET")):
             self.assertEqual(monitor.vfv_ath(self.state, now, self.session), "Alert sent")
         self.send.assert_called_once_with(
-            "🎉🎉 <b>CONGRATULATIONS!</b>\n"
+            "🎉🎉 <b>CONGRATULATIONS!</b>\n\n"
             "🇺🇸 <b>VFV — NEW ALL-TIME HIGH 🚀</b>\n\n"
             "Previous high: <b>$162.45</b> CAD\n"
             "🏆 New high: <b>$163.00</b> CAD\n"
-            "Increase: <b>+$0.55 (+0.34%)</b>\n\n"
+            "Increase: <b>+$0.55 (+0.34%)</b>\n\n\n"
             "Checked: 2026-12-29 02:00 PM ET"
         )
 
@@ -864,7 +865,7 @@ class MonitorTests(unittest.TestCase):
         ]):
             monitor.report(self.state, now, self.session, "Operational", "Operational")
         self.send.assert_called_once_with(
-            "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n"
+            "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n\n"
             "🇺🇸 <b>VFV — S&amp;P 500</b>\n"
             "Down from peak: <b>0.00%</b>\n"
             "🟢🟢🟢🟢\n"

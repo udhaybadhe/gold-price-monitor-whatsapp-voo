@@ -65,7 +65,7 @@ class DailyDeclineTests(unittest.TestCase):
         self.assertIn("-5.00%", self.send.call_args_list[1].args[0])
         for call in self.send.call_args_list:
             self.assertIn("ALERT</b>\n\n", call.args[0])
-            self.assertIn("Quote: 12:00 PM ET\n\nChecked:", call.args[0])
+            self.assertIn("</b>\n\n\nQuote: 12:00 PM ET\n\nChecked:", call.args[0])
         self.assertEqual(self.state, {"qqc_decline_alert_last_sent": "2026-12-29",
                                      "xchp_decline_alert_last_sent": "2026-12-29"})
 
@@ -134,7 +134,7 @@ class DailyDeclineTests(unittest.TestCase):
         self.assertIn("XCHP DAILY INCREASE ALERT", self.send.call_args_list[2].args[0])
         for call in self.send.call_args_list[1:]:
             self.assertIn("ALERT</b>\n\n", call.args[0])
-            self.assertIn("Quote: 12:00 PM ET\n\nChecked:", call.args[0])
+            self.assertIn("</b>\n\n\nQuote: 12:00 PM ET\n\nChecked:", call.args[0])
         self.assertEqual(self.state["qqc_increase_alert_last_sent"], "2026-12-29")
         self.assertEqual(self.state["xchp_increase_alert_last_sent"], "2026-12-29")
 

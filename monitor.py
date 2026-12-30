@@ -397,7 +397,7 @@ def gold(state, now, session, history=None):
             "MNT IS ABOVE ZGLD!\n\n"
             f"MNT: <b>${mnt:.2f}</b> CAD\n"
             f"ZGLD: <b>${zgld:.2f}</b> CAD\n"
-            f"Difference: <b>+${difference:.2f}</b> CAD\n\n"
+            f"Difference: <b>+${difference:.2f}</b> CAD\n\n\n"
             f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
         )
 
@@ -805,7 +805,7 @@ def mnt_nav(state, now, session, history=None):
                 "⚠️ <b>MNT NAV CHECK</b>\n\n"
                 "MNT price or intraday iNAV unavailable.\n"
                 f"Reason: {escape(str(exc))}\n"
-                "Will retry on the next run.\n\n"
+                "Will retry on the next run.\n\n\n"
                 f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
             )
             state[failure_key] = today
@@ -866,7 +866,7 @@ def mnt_nav(state, now, session, history=None):
 
     message += (
         f"{label}: <b>{premium:+.2f}%</b>\n"
-        f"Status: <b>{status}</b>\n\n"
+        f"Status: <b>{status}</b>\n\n\n"
     )
 
     if nav_time is None:
@@ -984,11 +984,11 @@ def vfv_ath(state, now, session):
     increase = new_high - previous_high
     increase_pct = increase / previous_high * Decimal("100")
     send_telegram(
-        "🎉🎉 <b>CONGRATULATIONS!</b>\n"
+        "🎉🎉 <b>CONGRATULATIONS!</b>\n\n"
         "🇺🇸 <b>VFV — NEW ALL-TIME HIGH 🚀</b>\n\n"
         f"Previous high: <b>${previous_high:.2f}</b> CAD\n"
         f"🏆 New high: <b>${new_high:.2f}</b> CAD\n"
-        f"Increase: <b>+${increase:.2f} (+{increase_pct:.2f}%)</b>\n\n"
+        f"Increase: <b>+${increase:.2f} (+{increase_pct:.2f}%)</b>\n\n\n"
         f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
     )
     state[key] = today
@@ -1071,7 +1071,7 @@ def report_footer(now, gold_status, mnt_nav_status):
 
 def combined_health_message(vfv_message, now, session, gold_status, mnt_nav_status):
     return (
-        "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n"
+        "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n\n"
         + vfv_message
         + "\n──────────────\n" + qqc_health(now, session)
         + report_footer(now, gold_status, mnt_nav_status)
@@ -1178,7 +1178,7 @@ def main():
     if os.getenv("TEST_MODE", "false").lower() == "true":
 
         send_telegram(
-            "🥇 Gold &amp; 📊 VFV Monitor\n\n"
+            "🥇 Gold &amp; 📊 VFV Monitor\n"
             "✅ Running successfully!"
         )
 
