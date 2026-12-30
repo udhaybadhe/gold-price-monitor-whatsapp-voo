@@ -861,11 +861,11 @@ def mnt_nav(state, now, session, history=None):
     message = heading + "\n\n"
     message += (
         f"MNT Price: <b>${price:.2f}</b> CAD\n"
-        f"iNAV: <b>${nav:.2f}</b> CAD\n"
+        f"iNAV: <b>${nav:.2f}</b> CAD\n\n"
     )
 
     message += (
-        f"{label}: <b>{premium:+.2f}%</b>\n\n"
+        f"{label}: <b>{premium:+.2f}%</b>\n"
         f"Status: <b>{status}</b>\n\n"
     )
 
@@ -948,7 +948,7 @@ def vfv_health(now, session):
     meter, status = health_meter(drawdown)
     return (
         "🇺🇸 <b>VFV — S&amp;P 500</b>\n\n"
-        f"📉 Down from peak: <b>{drawdown:.2f}%</b>\n\n"
+        f"📉 Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
         f"{'✅' if status == 'NORMAL' else '⚠️'} Status: <b>{status}</b>\n"
         f"Data: {quote_label}"
@@ -1012,7 +1012,7 @@ def qqc_health(now, session):
     meter, status = health_meter(drawdown)
     return (
         "💻 <b>QQC — NASDAQ 100</b>\n\n"
-        f"📉 Down from peak: <b>{drawdown:.2f}%</b>\n\n"
+        f"📉 Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
         f"{'✅' if status == 'NORMAL' else '⚠️'} Status: <b>{status}</b>\n"
         f"Data: {quote_label}"
