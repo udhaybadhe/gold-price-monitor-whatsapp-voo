@@ -954,8 +954,7 @@ def vfv_health(state, now, session):
     )
 
     lines = [
-        "📊 <b>VFV HEALTH CHECK</b>",
-        ""
+        "📊 <b>VFV HEALTH CHECK</b>"
     ]
 
     if new_peak:
@@ -967,7 +966,6 @@ def vfv_health(state, now, session):
 
     lines.extend([
         f"Down from peak: <b>{drawdown:.2f}%</b>",
-        "",
         meter,
         f"Status: <b>{status}</b>",
         f"Data: {quote_label}"
@@ -986,15 +984,15 @@ def qqc_health(now, session):
     except Exception as exc:
         print(f"QQC health check unavailable: {type(exc).__name__}")
         return (
-            "⚠️ <b>QQC HEALTH CHECK</b>\n\n"
+            "⚠️ <b>QQC HEALTH CHECK</b>\n"
             "QQC data unavailable.\n"
             "Drawdown could not be verified."
         )
 
     meter, status = health_meter(drawdown)
     return (
-        "📊 <b>QQC HEALTH CHECK</b>\n\n"
-        f"Down from peak: <b>{drawdown:.2f}%</b>\n\n"
+        "📊 <b>QQC HEALTH CHECK</b>\n"
+        f"Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
         f"Status: <b>{status}</b>\n"
         f"Data: {quote_label}"
@@ -1089,7 +1087,7 @@ def report(state, now, session, gold_status, mnt_nav_status):
         if state.get("vfv_fail_alert_sent") != slot:
 
             message = (
-                "⚠️ <b>VFV HEALTH CHECK</b>\n\n"
+                "⚠️ <b>VFV HEALTH CHECK</b>\n"
                 "VFV data unavailable.\n"
                 "Drawdown could not be verified.\n"
                 "Will retry on the next run."
