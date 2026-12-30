@@ -412,10 +412,10 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.send.call_count, 2)
         self.assertIn("<b>MNT NAV PREMIUM ALERT</b>", self.send.call_args_list[0].args[0])
         self.assertIn("<b>+3.01%</b>", self.send.call_args_list[0].args[0])
-        self.assertIn("Status: <b>HIGH PREMIUM</b>", self.send.call_args_list[0].args[0])
+        self.assertIn("Premium: <b>+3.01%</b>\n\nStatus: <b>HIGH PREMIUM</b>", self.send.call_args_list[0].args[0])
         self.assertIn("<b>MNT NAV DISCOUNT ALERT</b>", self.send.call_args_list[1].args[0])
         self.assertIn("<b>-3.01%</b>", self.send.call_args_list[1].args[0])
-        self.assertIn("Status: <b>HIGH DISCOUNT</b>", self.send.call_args_list[1].args[0])
+        self.assertIn("Discount: <b>-3.01%</b>\n\nStatus: <b>HIGH DISCOUNT</b>", self.send.call_args_list[1].args[0])
 
     def test_nav_thresholds_can_be_overridden_by_yaml_environment(self):
         with patch.dict(os.environ, {"MNT_PREMIUM_PCT": "5.5", "MNT_DISCOUNT_PCT": "1.5"}):
@@ -621,8 +621,8 @@ class MonitorTests(unittest.TestCase):
                 self.assertIn("iNAV: <b>$", message)
                 self.assertNotIn("Daily 12:00 PM", message)
                 self.assertIn("</b>\n\nMNT Price:", message)
-                self.assertIn("MNT quote: 11:00 AM ET\n\nChecked:", message)
-                self.assertIn("</b>\n\n\niNAV row time:", message)
+                self.assertIn("MNT quote: 11:00 AM ET\n\n🕒 Checked:", message)
+                self.assertIn("</b>\n\niNAV row time:", message)
 
     def test_nav_skips_after_close(self):
         now = DAY.replace(hour=16, minute=0)
@@ -779,8 +779,8 @@ class MonitorTests(unittest.TestCase):
             "🇺🇸 <b>VFV — NEW ALL-TIME HIGH 🚀</b>\n\n"
             "Previous high: <b>$162.45</b> CAD\n"
             "🏆 New high: <b>$163.00</b> CAD\n"
-            "Increase: <b>+$0.55 (+0.34%)</b>\n\n\n"
-            "Checked: 2026-12-29 02:00 PM ET"
+            "Increase: <b>+$0.55 (+0.34%)</b>\n\n"
+            "🕒 Checked: 2026-12-29 02:00 PM ET"
         )
 
     def test_vfv_ath_legacy_peak_and_stale_data_are_silent(self):
@@ -853,7 +853,7 @@ class MonitorTests(unittest.TestCase):
             monitor.report(self.state, DAY + timedelta(minutes=15), self.session, "Operational", "Operational")
         qqc.assert_called_once_with(DAY, self.session)
         self.send.assert_called_once()
-        self.assertIn("VFV OK\n──────────────\nQQC OK", self.send.call_args.args[0])
+        self.assertIn("VFV OK\n\n──────────────\n\nQQC OK", self.send.call_args.args[0])
         self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 12:00")
         self.assertNotIn("qqc_decline_alert_last_sent", self.state)
 
@@ -865,19 +865,19 @@ class MonitorTests(unittest.TestCase):
         ]):
             monitor.report(self.state, now, self.session, "Operational", "Operational")
         self.send.assert_called_once_with(
-            "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n\n"
-            "🇺🇸 <b>VFV — S&amp;P 500</b>\n"
-            "Down from peak: <b>0.00%</b>\n"
+            "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n"
+            "🇺🇸 <b>VFV — S&amp;P 500</b>\n\n"
+            "📉 Down from peak: <b>0.00%</b>\n\n"
             "🟢🟢🟢🟢\n"
-            "Status: <b>NORMAL</b>\n"
-            "Data: 11:45 AM ET\n"
-            "──────────────\n"
-            "💻 <b>QQC — NASDAQ 100</b>\n"
-            "Down from peak: <b>12.35%</b>\n"
-            "🔴🔴🟢🟢\n"
-            "Status: <b>SIGNIFICANT DECLINE</b>\n"
+            "✅ Status: <b>NORMAL</b>\n"
             "Data: 11:45 AM ET\n\n"
-            "Checked: 2026-12-29 12:00 PM ET"
+            "──────────────\n\n"
+            "💻 <b>QQC — NASDAQ 100</b>\n\n"
+            "📉 Down from peak: <b>12.35%</b>\n\n"
+            "🔴🔴🟢🟢\n"
+            "⚠️ Status: <b>SIGNIFICANT DECLINE</b>\n"
+            "Data: 11:45 AM ET\n\n"
+            "🕒 Checked: 2026-12-29 12:00 PM ET"
         )
 
     def test_qqc_failure_does_not_block_vfv_or_duplicate_report(self):
