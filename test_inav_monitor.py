@@ -620,6 +620,9 @@ class MonitorTests(unittest.TestCase):
                 self.assertIn("MNT Price: <b>$", message)
                 self.assertIn("iNAV: <b>$", message)
                 self.assertNotIn("Daily 12:00 PM", message)
+                self.assertIn("</b>\n\nMNT Price:", message)
+                self.assertIn("MNT quote: 11:00 AM ET\n\nChecked:", message)
+                self.assertIn("</b>\n\n\niNAV row time:", message)
 
     def test_nav_skips_after_close(self):
         now = DAY.replace(hour=16, minute=0)
@@ -774,9 +777,9 @@ class MonitorTests(unittest.TestCase):
         self.send.assert_called_once_with(
             "🎉🎉 <b>CONGRATULATIONS!</b>\n\n"
             "🇺🇸 <b>VFV — NEW ALL-TIME HIGH 🚀</b>\n\n"
-            "Previous high: <b>$162.45</b> CAD\n\n"
-            "🏆 New high: <b>$163.00</b> CAD\n\n"
-            "Increase: <b>+$0.55 (+0.34%)</b>\n\n"
+            "Previous high: <b>$162.45</b> CAD\n"
+            "🏆 New high: <b>$163.00</b> CAD\n"
+            "Increase: <b>+$0.55 (+0.34%)</b>\n\n\n"
             "Checked: 2026-12-29 02:00 PM ET"
         )
 
@@ -850,7 +853,7 @@ class MonitorTests(unittest.TestCase):
             monitor.report(self.state, DAY + timedelta(minutes=15), self.session, "Operational", "Operational")
         qqc.assert_called_once_with(DAY, self.session)
         self.send.assert_called_once()
-        self.assertIn("VFV OK\n\n\nQQC OK", self.send.call_args.args[0])
+        self.assertIn("VFV OK\n──────────────\nQQC OK", self.send.call_args.args[0])
         self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 12:00")
         self.assertNotIn("qqc_decline_alert_last_sent", self.state)
 
@@ -862,13 +865,14 @@ class MonitorTests(unittest.TestCase):
         ]):
             monitor.report(self.state, now, self.session, "Operational", "Operational")
         self.send.assert_called_once_with(
-            "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n"
-            "🇺🇸 <b>VFV — S&amp;P 500</b>\n\n"
+            "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n\n"
+            "🇺🇸 <b>VFV — S&amp;P 500</b>\n"
             "Down from peak: <b>0.00%</b>\n"
             "🟢🟢🟢🟢\n"
             "Status: <b>NORMAL</b>\n"
-            "Data: 11:45 AM ET\n\n\n"
-            "💻 <b>QQC — NASDAQ 100</b>\n\n"
+            "Data: 11:45 AM ET\n"
+            "──────────────\n"
+            "💻 <b>QQC — NASDAQ 100</b>\n"
             "Down from peak: <b>12.35%</b>\n"
             "🔴🔴🟢🟢\n"
             "Status: <b>SIGNIFICANT DECLINE</b>\n"

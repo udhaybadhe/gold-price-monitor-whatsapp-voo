@@ -393,11 +393,11 @@ def gold(state, now, session, history=None):
     elif is_above and last_sent != today:
 
         message = (
-            "🚨🚨🚨 ALERT! ALERT! ALERT!\n\n"
+            "🚨🚨🚨 ALERT! ALERT! ALERT!\n"
             "MNT IS ABOVE ZGLD!\n\n"
             f"MNT: <b>${mnt:.2f}</b> CAD\n"
             f"ZGLD: <b>${zgld:.2f}</b> CAD\n"
-            f"Difference: <b>+${difference:.2f}</b> CAD\n\n"
+            f"Difference: <b>+${difference:.2f}</b> CAD\n\n\n"
             f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
         )
 
@@ -805,7 +805,7 @@ def mnt_nav(state, now, session, history=None):
                 "⚠️ <b>MNT NAV CHECK</b>\n\n"
                 "MNT price or intraday iNAV unavailable.\n"
                 f"Reason: {escape(str(exc))}\n"
-                "Will retry on the next run.\n\n"
+                "Will retry on the next run.\n\n\n"
                 f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
             )
             state[failure_key] = today
@@ -866,7 +866,7 @@ def mnt_nav(state, now, session, history=None):
 
     message += (
         f"{label}: <b>{premium:+.2f}%</b>\n"
-        f"Status: <b>{status}</b>\n\n"
+        f"Status: <b>{status}</b>\n\n\n"
     )
 
     if nav_time is None:
@@ -875,7 +875,7 @@ def mnt_nav(state, now, session, history=None):
         message += f"iNAV row time: {nav_time:%I:%M %p} ET\n"
 
     message += (
-        f"MNT quote: {quote_time:%I:%M %p} ET\n"
+        f"MNT quote: {quote_time:%I:%M %p} ET\n\n"
         f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
     )
 
@@ -947,7 +947,7 @@ def vfv_health(now, session):
     drawdown, _, _, quote_label = etf_drawdown(VFV_SYMBOL, now, session)
     meter, status = health_meter(drawdown)
     return (
-        "🇺🇸 <b>VFV — S&amp;P 500</b>\n\n"
+        "🇺🇸 <b>VFV — S&amp;P 500</b>\n"
         f"Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
         f"Status: <b>{status}</b>\n"
@@ -986,9 +986,9 @@ def vfv_ath(state, now, session):
     send_telegram(
         "🎉🎉 <b>CONGRATULATIONS!</b>\n\n"
         "🇺🇸 <b>VFV — NEW ALL-TIME HIGH 🚀</b>\n\n"
-        f"Previous high: <b>${previous_high:.2f}</b> CAD\n\n"
-        f"🏆 New high: <b>${new_high:.2f}</b> CAD\n\n"
-        f"Increase: <b>+${increase:.2f} (+{increase_pct:.2f}%)</b>\n\n"
+        f"Previous high: <b>${previous_high:.2f}</b> CAD\n"
+        f"🏆 New high: <b>${new_high:.2f}</b> CAD\n"
+        f"Increase: <b>+${increase:.2f} (+{increase_pct:.2f}%)</b>\n\n\n"
         f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
     )
     state[key] = today
@@ -1004,14 +1004,14 @@ def qqc_health(now, session):
     except Exception as exc:
         print(f"QQC health check unavailable: {type(exc).__name__}")
         return (
-            "💻 <b>QQC — NASDAQ 100</b>\n\n"
+            "💻 <b>QQC — NASDAQ 100</b>\n"
             "⚠️ QQC data unavailable.\n"
             "Drawdown could not be verified."
         )
 
     meter, status = health_meter(drawdown)
     return (
-        "💻 <b>QQC — NASDAQ 100</b>\n\n"
+        "💻 <b>QQC — NASDAQ 100</b>\n"
         f"Down from peak: <b>{drawdown:.2f}%</b>\n"
         f"{meter}\n"
         f"Status: <b>{status}</b>\n"
@@ -1071,9 +1071,9 @@ def report_footer(now, gold_status, mnt_nav_status):
 
 def combined_health_message(vfv_message, now, session, gold_status, mnt_nav_status):
     return (
-        "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n"
+        "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n\n"
         + vfv_message
-        + "\n\n\n" + qqc_health(now, session)
+        + "\n──────────────\n" + qqc_health(now, session)
         + report_footer(now, gold_status, mnt_nav_status)
     )
 
@@ -1112,7 +1112,7 @@ def report(state, now, session, gold_status, mnt_nav_status):
         if state.get("vfv_fail_alert_sent") != slot:
 
             message = (
-                "🇺🇸 <b>VFV — S&amp;P 500</b>\n\n"
+                "🇺🇸 <b>VFV — S&amp;P 500</b>\n"
                 "⚠️ VFV data unavailable.\n"
                 "Drawdown could not be verified.\n"
                 "Will retry on the next run."
@@ -1178,7 +1178,7 @@ def main():
     if os.getenv("TEST_MODE", "false").lower() == "true":
 
         send_telegram(
-            "🥇 Gold &amp; 📊 VFV Monitor\n\n"
+            "🥇 Gold &amp; 📊 VFV Monitor\n"
             "✅ Running successfully!"
         )
 
@@ -1206,7 +1206,7 @@ def main():
 
             send_telegram(
                 "🏖️ TSX MARKET HOLIDAY\n\n"
-                "Canadian stock market is closed today.\n\n"
+                "Canadian stock market is closed today.\n"
                 "✅ Monitor is running successfully.\n"
                 "⏸️ Gold monitoring paused.\n"
                 "⏸️ VFV health reports paused.\n\n"

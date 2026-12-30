@@ -53,6 +53,7 @@ def live_nav_test():
     lines.extend([
         "",
         "Sources: Royal Canadian Mint / Yahoo Finance",
+        "",
         f"Checked: {datetime.now(monitor.TIMEZONE):%Y-%m-%d %I:%M %p} ET",
         "TEST ONLY — state.json unchanged."
     ])
