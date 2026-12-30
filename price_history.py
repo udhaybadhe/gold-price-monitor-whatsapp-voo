@@ -1,4 +1,4 @@
-"""Rolling CSV history for validated market-price observations."""
+"""Rolling CSV history for valid and skipped market-price observations."""
 import csv
 import os
 from datetime import date, timedelta
@@ -11,11 +11,11 @@ RETENTION_DAYS = 30
 RUN_FIELDS = ("date_et", "run_time_et", "run_id", "run_attempt")
 GOLD_FIELDS = RUN_FIELDS + (
     "mnt_price_cad", "zgld_price_cad", "difference_cad",
-    "mnt_quote_time_et", "zgld_quote_time_et",
+    "mnt_quote_time_et", "zgld_quote_time_et", "status", "reason",
 )
 NAV_FIELDS = RUN_FIELDS + (
     "mnt_price_cad", "mnt_inav_cad", "premium_discount_pct",
-    "mnt_quote_time_et", "inav_time_et",
+    "mnt_quote_time_et", "inav_time_et", "status", "reason",
 )
 
 
@@ -23,17 +23,28 @@ def _timestamp(value, tz):
     return "" if value is None else value.astimezone(tz).isoformat()
 
 
+def _price(value):
+    return "N/A" if value is None else format(value, "f")
+
+
 def _update_csv(path, fields, today, new_row):
     """Keep today and the preceding 29 calendar dates; replace a repeat run."""
     cutoff = today - timedelta(days=RETENTION_DAYS - 1)
     existing = []
+    migrate = False
     exists = path.exists()
     if exists:
         with path.open("r", encoding="utf-8", newline="") as file:
             reader = csv.DictReader(file)
-            if reader.fieldnames != list(fields):
+            # Accept only the exact previous schema; keep old observations.
+            migrate = reader.fieldnames == list(fields[:-2])
+            if not migrate and reader.fieldnames != list(fields):
                 raise ValueError(f"Unexpected history CSV header: {path.name}")
             existing = list(reader)
+            if migrate:
+                for row in existing:
+                    status = "VALID_UNVERIFIED_INAV" if row.get("inav_time_et") == "" else "VALID"
+                    row.update(status=status, reason="")
 
     rows = []
     for row in existing:
@@ -54,7 +65,7 @@ def _update_csv(path, fields, today, new_row):
         rows.append(new_row)
 
     rows.sort(key=lambda row: (row["run_time_et"], row["run_id"], row["run_attempt"]))
-    if exists and rows == existing:
+    if exists and not migrate and rows == existing:
         return
 
     temporary = path.with_suffix(".csv.tmp")
@@ -80,24 +91,31 @@ class RunPriceHistory:
         self.gold_row = None
         self.nav_row = None
 
-    def record_gold(self, mnt, zgld, mnt_time, zgld_time):
+    def record_gold(self, mnt, zgld, mnt_time, zgld_time, *, status="VALID", reason=""):
+        valid = status == "VALID"
         self.gold_row = {
             **self.run,
-            "mnt_price_cad": format(mnt, "f"),
-            "zgld_price_cad": format(zgld, "f"),
-            "difference_cad": format(mnt - zgld, "f"),
+            "mnt_price_cad": _price(mnt),
+            "zgld_price_cad": _price(zgld),
+            "difference_cad": format(mnt - zgld, "f") if valid else "",
             "mnt_quote_time_et": _timestamp(mnt_time, self.now.tzinfo),
             "zgld_quote_time_et": _timestamp(zgld_time, self.now.tzinfo),
+            "status": status,
+            "reason": reason,
         }
 
-    def record_nav(self, premium, price, nav, nav_time, quote_time):
+    def record_nav(self, premium, price, nav, nav_time, quote_time, *, status="VALID", reason=""):
+        if status == "VALID" and nav_time is None:
+            status = "VALID_UNVERIFIED_INAV"
         self.nav_row = {
             **self.run,
-            "mnt_price_cad": format(price, "f"),
-            "mnt_inav_cad": format(nav, "f"),
-            "premium_discount_pct": format(premium, ".4f"),
+            "mnt_price_cad": _price(price),
+            "mnt_inav_cad": _price(nav),
+            "premium_discount_pct": format(premium, ".4f") if premium is not None and status.startswith("VALID") else "",
             "mnt_quote_time_et": _timestamp(quote_time, self.now.tzinfo),
             "inav_time_et": _timestamp(nav_time, self.now.tzinfo),
+            "status": status,
+            "reason": reason,
         }
 
     def persist(self):

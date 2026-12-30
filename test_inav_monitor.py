@@ -484,6 +484,105 @@ class MonitorTests(unittest.TestCase):
         fetch.assert_called_once()
         self.send.assert_not_called()
 
+    def test_stale_mnt_quote_silently_retries_both_monitors(self):
+        # Exercise the real Yahoo validation, not a mocked error message.
+        self.enterContext(patch.object(monitor, "fetch_mnt_inav", return_value=(D("53.96"), DAY)))
+        stale = DAY - timedelta(hours=2)
+        data = pd.DataFrame({"Close": [52.13]}, index=pd.DatetimeIndex([stale]))
+        history = price_history.RunPriceHistory(DAY)
+        fresh = pd.DataFrame({"Close": [54.69]}, index=pd.DatetimeIndex([DAY]))
+        def ticker(symbol):
+            return SimpleNamespace(history=lambda **kw: data if symbol == "MNT.TO" else fresh)
+        with patch.object(monitor.yf, "Ticker", side_effect=ticker), patch.object(
+            monitor, "datetime"
+        ) as clock:
+            clock.now.return_value = DAY
+            self.assertEqual(monitor.gold(self.state, DAY, self.session, history), monitor.WAITING_FOR_QUOTES)
+            self.assertEqual(monitor.mnt_nav(self.state, DAY, self.session, history), monitor.WAITING_FOR_QUOTES)
+            # A later run still waits silently if no fresh trade has arrived.
+            self.assertEqual(monitor.mnt_nav(self.state, DAY + timedelta(minutes=15), self.session, history),
+                             monitor.WAITING_FOR_QUOTES)
+        self.send.assert_not_called()
+        self.save.assert_not_called()
+        self.assertNotIn("mnt_nav_fail_alert_last_sent", self.state)
+        self.assertEqual(history.gold_row["status"], "STALE_MNT")
+        self.assertEqual(history.nav_row["status"], "STALE_MNT")
+        self.assertEqual(history.gold_row["mnt_price_cad"], "52.13")
+        self.assertEqual(history.gold_row["zgld_price_cad"], "54.69")
+        self.assertEqual(history.nav_row["mnt_price_cad"], "52.13")
+        self.assertEqual(history.nav_row["mnt_inav_cad"], "53.96")
+        self.assertEqual(history.gold_row["difference_cad"], "")
+        self.assertEqual(history.nav_row["premium_discount_pct"], "")
+        self.assertEqual(history.gold_row["mnt_quote_time_et"], stale.isoformat())
+
+    def test_nav_unsynchronized_quotes_retry_silently_and_recover(self):
+        history = price_history.RunPriceHistory(DAY)
+        with patch.object(monitor, "fetch_mnt_inav", return_value=(D("53.96"), DAY)):
+            with patch.object(monitor, "get_price", return_value=(D("52.13"), DAY - timedelta(minutes=31))):
+                self.assertEqual(monitor.mnt_nav(self.state, DAY, self.session, history), monitor.WAITING_FOR_QUOTES)
+            self.send.assert_not_called()
+            self.save.assert_not_called()
+            self.assertEqual(history.nav_row["status"], "UNSYNCHRONIZED")
+            self.assertEqual(history.nav_row["premium_discount_pct"], "")
+            # Exactly 30 minutes remains valid.
+            with patch.object(monitor, "get_price", return_value=(D("52.13"), DAY - timedelta(minutes=30))):
+                self.assertEqual(monitor.mnt_nav(self.state, DAY, self.session, history), "Operational")
+        self.send.assert_called_once()
+        self.assertIn("MNT NAV DISCOUNT ALERT", self.send.call_args.args[0])
+        self.assertIsNotNone(history.nav_row)
+        self.assertNotIn("mnt_nav_fail_alert_last_sent", self.state)
+
+    def test_gold_unsynchronized_quotes_retry_silently_and_recover(self):
+        history = price_history.RunPriceHistory(DAY)
+        with patch.object(monitor, "get_price", side_effect=[
+            (D("55.01"), DAY - timedelta(minutes=31)), (D("55.00"), DAY)
+        ]):
+            self.assertEqual(monitor.gold(self.state, DAY, self.session, history), monitor.WAITING_FOR_QUOTES)
+        self.send.assert_not_called()
+        self.save.assert_not_called()
+        self.assertEqual(history.gold_row["status"], "UNSYNCHRONIZED")
+        self.assertEqual(history.gold_row["difference_cad"], "")
+        with patch.object(monitor, "get_price", side_effect=[
+            (D("55.01"), DAY - timedelta(minutes=30)), (D("55.00"), DAY)
+        ]):
+            self.assertEqual(monitor.gold(self.state, DAY, self.session, history), "Operational")
+        self.send.assert_called_once()
+        self.assertIsNotNone(history.gold_row)
+
+    def test_nav_genuine_errors_still_warn_after_silent_retry(self):
+        self.page(mint_html())
+        with patch.object(monitor, "get_price", return_value=(D("52.13"), DAY - timedelta(minutes=61))):
+            self.assertEqual(monitor.mnt_nav(self.state, DAY, self.session), monitor.WAITING_FOR_QUOTES)
+        self.send.assert_not_called()
+        for error in ("Mint CAD iNAV value is N/A or invalid", "Yahoo MNT price unavailable",
+                      "Invalid Mint iNAV timestamp", "Mint iNAV is older than 90 minutes"):
+            with self.subTest(error=error), patch.object(monitor, "get_mnt_nav", side_effect=ValueError(error)):
+                state = {}
+                self.send.reset_mock()
+                monitor.mnt_nav(state, DAY, self.session)
+                monitor.mnt_nav(state, DAY + timedelta(minutes=15), self.session)
+                self.send.assert_called_once()
+                self.assertIn(error, self.send.call_args.args[0])
+                self.assertEqual(state["mnt_nav_fail_alert_last_sent"], DAY.date().isoformat())
+
+    def test_vfv_report_omits_waiting_for_quotes_not_genuine_errors(self):
+        waiting = monitor.WAITING_FOR_QUOTES
+        for result in (("VFV OK", None), ValueError("unavailable")):
+            with self.subTest(result=result), patch.object(monitor, "vfv_health") as health:
+                if isinstance(result, ValueError):
+                    health.side_effect = result
+                else:
+                    health.return_value = result
+                self.send.reset_mock()
+                monitor.report({}, DAY, self.session, waiting, waiting)
+                self.send.assert_called_once()
+                message = self.send.call_args.args[0]
+                self.assertNotIn("Gold monitor:", message)
+                self.assertNotIn("MNT NAV monitor:", message)
+        footer = monitor.report_footer(DAY, waiting, "Unavailable - Mint iNAV timestamp invalid")
+        self.assertNotIn("Gold monitor:", footer)
+        self.assertIn("Mint iNAV timestamp invalid", footer)
+
     def test_nav_noon_failure_warning_once_then_recovers(self):
         with patch.object(monitor, "get_mnt_nav", side_effect=ValueError("unavailable")):
             self.assertIn("Unavailable", monitor.mnt_nav(self.state, DAY, self.session))
@@ -813,15 +912,52 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("55.00", price_history.GOLD_HISTORY_FILE.read_text())
         self.assertIn("5.0000", price_history.NAV_HISTORY_FILE.read_text())
 
-    def test_history_skips_invalid_pairs(self):
+    def test_history_logs_missing_inav_and_available_mnt(self):
+        history = price_history.RunPriceHistory(DAY)
+        self.page(mint_html(cad="N/A"))
+        with patch.object(monitor, "get_price", return_value=(D("52.13"), DAY)):
+            self.assertIn("Unavailable", monitor.mnt_nav(self.state, DAY, self.session, history))
+        self.assertEqual(history.nav_row["status"], "INAV_UNAVAILABLE")
+        self.assertEqual(history.nav_row["mnt_price_cad"], "52.13")
+        self.assertEqual(history.nav_row["mnt_inav_cad"], "N/A")
+        self.assertEqual(history.nav_row["premium_discount_pct"], "")
+        self.send.assert_called_once()
+
+    def test_history_keeps_stale_mnt_when_inav_unavailable_and_still_warns(self):
+        history = price_history.RunPriceHistory(DAY)
+        self.page(mint_html(cad="N/A"))
+        stale = DAY - timedelta(hours=2)
+        with patch.object(monitor, "get_price", side_effect=monitor.StalePrice("MNT.TO", D("52.13"), stale)):
+            monitor.mnt_nav(self.state, DAY, self.session, history)
+        self.assertEqual(history.nav_row["status"], "INAV_UNAVAILABLE")
+        self.assertEqual(history.nav_row["mnt_price_cad"], "52.13")
+        self.assertEqual(history.nav_row["mnt_quote_time_et"], stale.isoformat())
+        self.assertEqual(history.nav_row["premium_discount_pct"], "")
+        self.send.assert_called_once()
+
+    def test_history_logs_available_inav_when_mnt_missing(self):
+        history = price_history.RunPriceHistory(DAY)
+        with patch.object(monitor, "fetch_mnt_inav", return_value=(D("53.96"), DAY)), patch.object(
+            monitor, "get_price", side_effect=ValueError("No price data for MNT.TO")
+        ):
+            monitor.mnt_nav(self.state, DAY, self.session, history)
+        self.assertEqual(history.nav_row["status"], "MNT_UNAVAILABLE")
+        self.assertEqual(history.nav_row["mnt_price_cad"], "N/A")
+        self.assertEqual(history.nav_row["mnt_inav_cad"], "53.96")
+        self.assertEqual(history.nav_row["premium_discount_pct"], "")
+        self.send.assert_called_once()
+
+    def test_history_records_invalid_pairs_without_calculations(self):
         history = price_history.RunPriceHistory(DAY)
         with patch.object(monitor, "get_price", side_effect=ValueError("stale")):
             monitor.gold(self.state, DAY, self.session, history=history)
         with patch.object(monitor, "get_mnt_nav", side_effect=ValueError("invalid")):
             monitor.mnt_nav(self.state, DAY, self.session, history=history)
         history.persist()
-        self.assertEqual(len(price_history.GOLD_HISTORY_FILE.read_text().splitlines()), 1)
-        self.assertEqual(len(price_history.NAV_HISTORY_FILE.read_text().splitlines()), 1)
+        self.assertEqual(len(price_history.GOLD_HISTORY_FILE.read_text().splitlines()), 2)
+        self.assertEqual(len(price_history.NAV_HISTORY_FILE.read_text().splitlines()), 2)
+        self.assertEqual(history.gold_row["difference_cad"], "")
+        self.assertEqual(history.nav_row["premium_discount_pct"], "")
 
     def test_main_normal_noon_sends_only_one_combined_health_report(self):
         with patch.object(monitor, "datetime") as clock, patch.object(
@@ -937,6 +1073,21 @@ class PriceHistoryTests(unittest.TestCase):
             self.assertEqual(len(rows), 2)
             self.assertEqual(rows[0]["mnt_price_cad"], "54.00")
             self.assertEqual(rows[1]["mnt_price_cad"], "54.10")
+
+    def test_legacy_csv_header_is_migrated_without_losing_rows(self):
+        self.record(DAY, "100")
+        for path, fields in ((self.gold_file, price_history.GOLD_FIELDS), (self.nav_file, price_history.NAV_FIELDS)):
+            [row] = self.rows(path)
+            with path.open("w", newline="") as file:
+                writer = csv.DictWriter(file, fieldnames=fields[:-2], extrasaction="ignore")
+                writer.writeheader()
+                writer.writerow(row)
+        self.record(DAY + timedelta(days=1), "101")
+        for path in (self.gold_file, self.nav_file):
+            rows = self.rows(path)
+            self.assertEqual([row["run_id"] for row in rows], ["100", "101"])
+            self.assertEqual([row["status"] for row in rows], ["VALID", "VALID"])
+            self.assertEqual(rows[0]["mnt_price_cad"], "53.90")
 
     def test_corrupt_file_is_not_overwritten_and_other_still_saved(self):
         self.gold_file.write_text("invalid header\\n")

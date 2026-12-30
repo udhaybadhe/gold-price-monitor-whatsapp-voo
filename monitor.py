@@ -36,6 +36,7 @@ REPORT_TIMES = ((12, 0),)
 
 MAX_PRICE_AGE = 60
 MAX_TIME_DIFFERENCE = 30
+WAITING_FOR_QUOTES = "Waiting for fresh quotes"
 
 MNT_NAV_URL = "https://www.reserves.mint.ca/tsx_gold/investors/net-asset-value/"
 MNT_INTRADAY_API_URL = (
@@ -223,6 +224,30 @@ def market_open(now):
 # GET LIVE PRICE
 # =====================================
 
+class QuoteWaiting(ValueError):
+    """Valid but stale/unsynchronized quotes that should be retried silently."""
+
+
+class StalePrice(ValueError):
+    """A valid numeric quote with an unacceptable age; retain it for CSV diagnostics."""
+
+    def __init__(self, symbol, price, timestamp):
+        super().__init__(f"Stale price for {symbol}")
+        self.price = price
+        self.timestamp = timestamp
+
+
+def read_price_observation(symbol):
+    """Return the price, original timestamp and any validation/fetch error."""
+    try:
+        price, timestamp = get_price(symbol)
+        return price, timestamp, None
+    except StalePrice as exc:
+        return exc.price, exc.timestamp, exc
+    except Exception as exc:
+        return None, None, exc
+
+
 def get_price(symbol):
 
     data = yf.Ticker(symbol).history(
@@ -249,11 +274,6 @@ def get_price(symbol):
             f"No current trading day data for {symbol}"
         )
 
-    if now - timestamp > timedelta(minutes=MAX_PRICE_AGE):
-        raise ValueError(
-            f"Stale price for {symbol}"
-        )
-
     if timestamp > now + timedelta(minutes=1):
         raise ValueError(
             f"Invalid quote timestamp for {symbol}"
@@ -261,6 +281,9 @@ def get_price(symbol):
 
     if not price.is_finite() or price <= 0:
         raise ValueError(f"Invalid price for {symbol}")
+
+    if now - timestamp > timedelta(minutes=MAX_PRICE_AGE):
+        raise StalePrice(symbol, price, timestamp)
 
     print(f"{symbol}: ${price} at {timestamp}")
     return price, timestamp
@@ -318,19 +341,30 @@ def gold(state, now, session, history=None):
         print("TSX session closed")
         return "Market closed"
 
-    try:
-        mnt, mnt_time = get_price(GOLD_SYMBOL_1)
-        zgld, zgld_time = get_price(GOLD_SYMBOL_2)
+    mnt, mnt_time, mnt_error = read_price_observation(GOLD_SYMBOL_1)
+    zgld, zgld_time, zgld_error = read_price_observation(GOLD_SYMBOL_2)
 
-    except ValueError as exc:
-        print(f"Gold monitor skipped: {exc}")
+    if mnt_error is not None or zgld_error is not None:
+        # Prefer genuine data failures over a silent stale-MNT retry.
+        error = zgld_error if zgld_error is not None else mnt_error
+        symbol_label = "ZGLD" if zgld_error is not None else "MNT"
+        status = f"STALE_{symbol_label}" if isinstance(error, StalePrice) else f"{symbol_label}_UNAVAILABLE"
+        reason = str(error) if isinstance(error, ValueError) else type(error).__name__
+        if history is not None:
+            history.record_gold(mnt, zgld, mnt_time, zgld_time, status=status, reason=reason)
+        print(f"Gold monitor skipped: {reason}")
+        if status == "STALE_MNT":
+            return WAITING_FOR_QUOTES
+        if not isinstance(error, ValueError):
+            raise error
         return "Skipped - stale or unavailable quotes"
 
-    if abs(mnt_time - zgld_time) > timedelta(
-            minutes=MAX_TIME_DIFFERENCE
-    ):
-        print("Gold quotes not synchronized.")
-        return "Skipped - unsynchronized quotes"
+    if abs(mnt_time - zgld_time) > timedelta(minutes=MAX_TIME_DIFFERENCE):
+        reason = "Gold quotes not synchronized."
+        print(reason)
+        if history is not None:
+            history.record_gold(mnt, zgld, mnt_time, zgld_time, status="UNSYNCHRONIZED", reason=reason)
+        return WAITING_FOR_QUOTES
 
     if history is not None:
         history.record_gold(mnt, zgld, mnt_time, zgld_time)
@@ -659,44 +693,70 @@ def calculate_nav_difference(price, nav):
     return (price - nav) / nav * Decimal("100")
 
 
-def get_mnt_nav(now, session, nav_data=None):
-    nav, nav_time = fetch_mnt_inav() if nav_data is None else nav_data
-
-    if nav_time is None:
-        if not NAV_ALLOW_UNVERIFIED_AGE:
-            raise ValueError("Mint iNAV timestamp unavailable")
-        print("Mint iNAV timestamp unavailable - age unverified.")
-    else:
-        if nav_time.date() != now.date():
-            raise ValueError("Mint iNAV is from another trading day")
-        if now - nav_time > timedelta(minutes=NAV_MAX_AGE):
-            raise ValueError(f"Mint iNAV is older than {NAV_MAX_AGE} minutes")
-        if nav_time > now + timedelta(minutes=1):
-            raise ValueError("Invalid Mint iNAV timestamp")
-        if not session.iloc[0]["market_open"] <= nav_time <= session.iloc[0]["market_close"]:
-            raise ValueError("Mint iNAV timestamp is outside the trading session")
-
-    # The market price comes from Yahoo, not the Mint's last traded price.
+def get_mnt_nav(now, session, nav_data=None, history=None):
+    nav = nav_time = None
+    nav_error = None
+    nav_status = "INAV_UNAVAILABLE"
     try:
-        price, quote_time = get_price(GOLD_SYMBOL_1)
-    except ValueError:
-        raise
-    except Exception:
-        raise ValueError("Yahoo MNT price unavailable") from None
+        nav, nav_time = fetch_mnt_inav() if nav_data is None else nav_data
 
-    if quote_time.date() != now.date():
-        raise ValueError("MNT quote is from another trading day")
-    if now - quote_time > timedelta(minutes=MAX_PRICE_AGE):
-        raise ValueError("MNT quote is older than the freshness limit")
-    if quote_time > now + timedelta(minutes=1):
-        raise ValueError("MNT quote timestamp is invalid")
-    if not session.iloc[0]["market_open"] <= quote_time <= session.iloc[0]["market_close"]:
-        raise ValueError("MNT quote is outside the trading session")
+        if nav_time is None:
+            if not NAV_ALLOW_UNVERIFIED_AGE:
+                raise ValueError("Mint iNAV timestamp unavailable")
+            print("Mint iNAV timestamp unavailable - age unverified.")
+        else:
+            if nav_time.date() != now.date():
+                raise ValueError("Mint iNAV is from another trading day")
+            if now - nav_time > timedelta(minutes=NAV_MAX_AGE):
+                nav_status = "STALE_INAV"
+                raise ValueError(f"Mint iNAV is older than {NAV_MAX_AGE} minutes")
+            if nav_time > now + timedelta(minutes=1):
+                raise ValueError("Invalid Mint iNAV timestamp")
+            if not session.iloc[0]["market_open"] <= nav_time <= session.iloc[0]["market_close"]:
+                raise ValueError("Mint iNAV timestamp is outside the trading session")
+    except ValueError as exc:
+        if history is None:
+            raise
+        nav_error = exc
+
+    # In production history runs, try both sources independently so a missing
+    # or stale observation does not prevent logging the other available price.
+    price, quote_time, price_error = read_price_observation(GOLD_SYMBOL_1)
+    if price_error is None:
+        try:
+            if quote_time.date() != now.date():
+                raise ValueError("MNT quote is from another trading day")
+            if quote_time > now + timedelta(minutes=1):
+                raise ValueError("MNT quote timestamp is invalid")
+            if not session.iloc[0]["market_open"] <= quote_time <= session.iloc[0]["market_close"]:
+                raise ValueError("MNT quote is outside the trading session")
+            if now - quote_time > timedelta(minutes=MAX_PRICE_AGE):
+                raise QuoteWaiting("MNT quote is older than the freshness limit")
+        except ValueError as exc:
+            price_error = exc
+    elif isinstance(price_error, StalePrice):
+        price_error = QuoteWaiting(str(price_error))
+    elif not isinstance(price_error, ValueError):
+        price_error = ValueError("Yahoo MNT price unavailable")
+
+    def reject(status, error):
+        if history is not None:
+            history.record_nav(None, price, nav, nav_time, quote_time, status=status, reason=str(error))
+        raise error
+
+    if nav_error is not None:
+        reject(nav_status, nav_error)
+    if price_error is not None:
+        status = "STALE_MNT" if isinstance(price_error, QuoteWaiting) else "MNT_UNAVAILABLE"
+        reject(status, price_error)
 
     if nav_time is not None and abs(quote_time - nav_time) > timedelta(minutes=MAX_TIME_DIFFERENCE):
-        raise ValueError("MNT price and iNAV quotes are not synchronized")
+        reject("UNSYNCHRONIZED", QuoteWaiting("MNT price and iNAV quotes are not synchronized"))
 
-    premium = calculate_nav_difference(price, nav)
+    try:
+        premium = calculate_nav_difference(price, nav)
+    except ValueError as exc:
+        reject("INVALID_COMPARISON", exc)
     return premium, price, nav, nav_time, quote_time
 
 
@@ -718,9 +778,20 @@ def mnt_nav(state, now, session, history=None):
     # Continue checking even if both threshold alerts were sent already:
     # the VFV report needs the actual health of this cycle's NAV check.
     try:
-        premium, price, nav, nav_time, quote_time = get_mnt_nav(now, session)
+        if history is None:
+            premium, price, nav, nav_time, quote_time = get_mnt_nav(now, session)
+        else:
+            premium, price, nav, nav_time, quote_time = get_mnt_nav(now, session, history=history)
+
+    except QuoteWaiting as exc:
+        if history is not None and history.nav_row is None:
+            history.record_nav(None, None, None, None, None, status="UNSYNCHRONIZED", reason=str(exc))
+        print(f"MNT NAV monitor waiting for fresh quotes: {exc}")
+        return WAITING_FOR_QUOTES
 
     except ValueError as exc:
+        if history is not None and history.nav_row is None:
+            history.record_nav(None, None, None, None, None, status="UNAVAILABLE", reason=str(exc))
         print(f"MNT NAV monitor skipped: {exc}")
 
         if (
@@ -738,6 +809,11 @@ def mnt_nav(state, now, session, history=None):
             save_state(state)
 
         return f"Unavailable - {exc}"
+
+    except Exception as exc:
+        if history is not None and history.nav_row is None:
+            history.record_nav(None, None, None, None, None, status="UNAVAILABLE", reason=type(exc).__name__)
+        raise
 
     if history is not None:
         history.record_nav(premium, price, nav, nav_time, quote_time)
@@ -950,11 +1026,12 @@ def gold_price_summary(now, session):
 # =====================================
 
 def report_footer(now, gold_status, mnt_nav_status):
-    """Only show gold monitor statuses when they require attention."""
+    """Show actionable statuses, not ordinary waits for fresh quotes."""
     lines = []
-    if gold_status != "Operational":
+    silent_statuses = ("Operational", WAITING_FOR_QUOTES)
+    if gold_status not in silent_statuses:
         lines.append(f"Gold monitor: <b>{escape(gold_status)}</b>")
-    if mnt_nav_status != "Operational":
+    if mnt_nav_status not in silent_statuses:
         lines.append(f"MNT NAV monitor: <b>{escape(mnt_nav_status)}</b>")
     lines.append(f"Checked: {now:%Y-%m-%d %I:%M %p} ET")
     return "\n\n" + "\n".join(lines)
