@@ -865,7 +865,7 @@ def mnt_nav(state, now, session, history=None):
     )
 
     message += (
-        f"{label}: <b>{premium:+.2f}%</b>\n"
+        f"{label}: <b>{premium:+.2f}%</b>\n\n"
         f"Status: <b>{status}</b>\n\n"
     )
 
@@ -1075,7 +1075,7 @@ def combined_health_message(vfv_message, now, session, gold_status, mnt_nav_stat
     return (
         "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n"
         + vfv_message
-        + "\n──────────────\n" + qqc_health(now, session)
+        + "\n\n──────────────\n\n" + qqc_health(now, session)
         + report_footer(now, gold_status, mnt_nav_status)
     )
 
