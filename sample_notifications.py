@@ -110,7 +110,7 @@ def sample_vfv(
 
 def sample_vfv_ath():
     now = at(14, 0)
-    with patch.object(m, "etf_drawdown", return_value=(0.0, 101.0, 100.0, "01:55 PM ET")):
+    with patch.object(m, "etf_drawdown", return_value=(0.0, 163.00, 162.45, "01:55 PM ET")):
         m.vfv_ath({}, now, session)
 
 

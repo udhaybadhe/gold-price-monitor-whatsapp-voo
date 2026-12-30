@@ -976,13 +976,19 @@ def vfv_ath(state, now, session):
     # Compare at the displayed cent precision, and preserve the legacy
     # announced-high guard so a previously celebrated peak is not repeated.
     last_announced_peak = state.get("vfv_last_announced_peak", 0)
-    if round(peak, 2) <= max(round(previous_peak, 2), round(last_announced_peak, 2)):
+    previous_high = Decimal(str(max(round(previous_peak, 2), round(last_announced_peak, 2))))
+    new_high = Decimal(str(round(peak, 2)))
+    if new_high <= previous_high:
         return "Operational"
 
+    increase = new_high - previous_high
+    increase_pct = increase / previous_high * Decimal("100")
     send_telegram(
-        "🎉🎉 <b>CONGRATULATIONS!</b>\n"
-        "VFV reached a new all-time high!\n\n"
-        f"New high: <b>${peak:.2f}</b> CAD\n\n"
+        "🎉🎉 <b>CONGRATULATIONS!</b>\n\n"
+        "🇺🇸 <b>VFV — NEW ALL-TIME HIGH 🚀</b>\n\n"
+        f"Previous high: <b>${previous_high:.2f}</b> CAD\n\n"
+        f"🏆 New high: <b>${new_high:.2f}</b> CAD\n\n"
+        f"Increase: <b>+${increase:.2f} (+{increase_pct:.2f}%)</b>\n\n"
         f"Checked: {now:%Y-%m-%d %I:%M %p} ET"
     )
     state[key] = today

@@ -767,6 +767,19 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.state["vfv_last_announced_peak"], 106.0)
         self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 12:00")
 
+    def test_vfv_ath_notification_previous_high_and_increase(self):
+        now = DAY.replace(hour=14, minute=0)
+        with patch.object(monitor, "etf_drawdown", return_value=(0.0, 163.00, 162.45, "01:59 PM ET")):
+            self.assertEqual(monitor.vfv_ath(self.state, now, self.session), "Alert sent")
+        self.send.assert_called_once_with(
+            "🎉🎉 <b>CONGRATULATIONS!</b>\n\n"
+            "🇺🇸 <b>VFV — NEW ALL-TIME HIGH 🚀</b>\n\n"
+            "Previous high: <b>$162.45</b> CAD\n\n"
+            "🏆 New high: <b>$163.00</b> CAD\n\n"
+            "Increase: <b>+$0.55 (+0.34%)</b>\n\n"
+            "Checked: 2026-12-29 02:00 PM ET"
+        )
+
     def test_vfv_ath_legacy_peak_and_stale_data_are_silent(self):
         self.state["vfv_last_announced_peak"] = 105.0
         with patch.object(monitor, "etf_drawdown", side_effect=[
@@ -780,6 +793,8 @@ class MonitorTests(unittest.TestCase):
             self.save.assert_not_called()
             self.assertEqual(monitor.vfv_ath(self.state, DAY, self.session), "Alert sent")
         self.send.assert_called_once()
+        self.assertIn("Previous high: <b>$105.00</b>", self.send.call_args.args[0])
+        self.assertIn("Increase: <b>+$0.01 (+0.01%)</b>", self.send.call_args.args[0])
 
     def test_vfv_ath_not_checked_outside_session(self):
         with patch.object(monitor, "etf_drawdown") as drawdown:
