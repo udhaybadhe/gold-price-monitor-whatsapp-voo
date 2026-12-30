@@ -16,6 +16,7 @@ from html import escape
 from daily_decline import daily_decline, daily_increase
 from price_history import RunPriceHistory
 from threshold_config import read_percent
+import weekly_health
 
 
 # =====================================
@@ -997,12 +998,14 @@ def vfv_ath(state, now, session):
     return "Alert sent"
 
 
-def qqc_health(now, session):
+def qqc_health(now, session, coverage=None):
     """QQC all-time-high drawdown; independent of daily movement alerts."""
     try:
         drawdown, _, _, quote_label = etf_drawdown(QQC_SYMBOL, now, session)
     except Exception as exc:
         print(f"QQC health check unavailable: {type(exc).__name__}")
+        if coverage is not None:
+            coverage["qqc_health"] = False
         return (
             "💻 <b>QQC</b>\n"
             "⚠️ QQC data unavailable.\n"
@@ -1010,6 +1013,8 @@ def qqc_health(now, session):
         )
 
     meter, status = health_meter(drawdown)
+    if coverage is not None:
+        coverage["qqc_health"] = True
     return (
         "💻 <b>QQC</b>\n"
         f"Down from peak: <b>{drawdown:.2f}%</b>\n"
@@ -1071,11 +1076,13 @@ def report_footer(now, gold_status, mnt_nav_status):
     return "\n\n" + "\n".join(lines)
 
 
-def combined_health_message(vfv_message, now, session, gold_status, mnt_nav_status):
+def combined_health_message(vfv_message, now, session, gold_status, mnt_nav_status, qqc_message=None):
+    if qqc_message is None:
+        qqc_message = qqc_health(now, session)
     return (
         "📊 <b>DAILY ETF HEALTH CHECK</b>\n\n"
         + vfv_message
-        + "\n\n──────────────\n\n" + qqc_health(now, session)
+        + "\n\n──────────────\n\n" + qqc_message
         + report_footer(now, gold_status, mnt_nav_status)
     )
 
@@ -1126,12 +1133,15 @@ def report(state, now, session, gold_status, mnt_nav_status):
             #         now, session
             #     )
 
-            message = combined_health_message(message, now, session, gold_status, mnt_nav_status)
+            report_coverage = {"qqc_health": False}
+            qqc_message = qqc_health(now, session, coverage=report_coverage)
+            message = combined_health_message(message, now, session, gold_status, mnt_nav_status, qqc_message)
 
             send_telegram(message)
 
             state["vfv_fail_alert_sent"] = slot
             save_state(state)
+            return report_coverage
 
         return
 
@@ -1141,13 +1151,16 @@ def report(state, now, session, gold_status, mnt_nav_status):
     #         now, session
     #     )
 
-    message = combined_health_message(message, now, session, gold_status, mnt_nav_status)
+    report_coverage = {"qqc_health": False, "vfv_report": True}
+    qqc_message = qqc_health(now, session, coverage=report_coverage)
+    message = combined_health_message(message, now, session, gold_status, mnt_nav_status, qqc_message)
 
     send_telegram(message)
 
     state["vfv_report_last_sent"] = slot
 
     save_state(state)
+    return report_coverage
 
 
 def log_remaining_etf_prices(now, session, quote_cache, vfv_report_sent):
@@ -1169,6 +1182,28 @@ def log_remaining_etf_prices(now, session, quote_cache, vfv_report_sent):
 # =====================================
 # MAIN EXECUTION
 # =====================================
+
+def enabled_weekly_checks():
+    checks = {"gold", "mnt_nav", "vfv_ath", "vfv_report", "qqc_health"}
+    for name in ("QQC", "XCHP"):
+        if os.getenv(f"{name}_ALERT_ENABLED", "true").strip().lower() == "true":
+            checks.add(f"{name.lower()}_decline")
+        if os.getenv(f"{name}_INCREASE_ALERT_ENABLED", "false").strip().lower() == "true":
+            checks.add(f"{name.lower()}_increase")
+    return checks
+
+
+def run_weekly_health(state, now, enabled, results=None):
+    if results is not None:
+        weekly_health.record_day(state, now, results, save_state)
+
+    def trading_dates(start, end):
+        calendar = mcal.get_calendar("TSX")
+        schedule = calendar.schedule(start_date=start.isoformat(), end_date=end.isoformat())
+        return [stamp.date() for stamp in schedule.index]
+
+    weekly_health.send_if_due(state, now, enabled, trading_dates, send_telegram, save_state)
+
 
 def main():
 
@@ -1219,25 +1254,29 @@ def main():
             save_state(state)
 
         history.persist()
+        run_weekly_health(state, now, enabled_weekly_checks())
         print("TSX holiday. Monitoring skipped.")
         return
 
     state = load_state()
 
     errors = []
+    enabled = enabled_weekly_checks()
+    coverage = {name: False for name in enabled}
     # Share validated quotes between directions within this run only.
     etf_quote_cache = {}
 
     # QQC daily decline alert, independently checked during the TSX session.
     try:
         if os.getenv("QQC_ALERT_ENABLED", "true").strip().lower() == "true":
-            daily_decline(
+            result = daily_decline(
                 "QQC.TO", read_percent("QQC_DECLINE_PCT"),
                 state, now, session, get_price=get_price,
                 ticker_factory=yf.Ticker, calendar_factory=mcal.get_calendar,
                 send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE,
                 quote_cache=etf_quote_cache
             )
+            coverage["qqc_decline"] = weekly_health.successful(result)
         else:
             print("QQC decline alerts disabled.")
     except Exception as exc:
@@ -1248,6 +1287,7 @@ def main():
     try:
 
         gold_status = gold(state, now, session, history=history)
+        coverage["gold"] = weekly_health.successful(gold_status)
 
     except Exception as exc:
 
@@ -1261,6 +1301,7 @@ def main():
     try:
 
         mnt_nav_status = mnt_nav(state, now, session, history=history)
+        coverage["mnt_nav"] = weekly_health.successful(mnt_nav_status)
 
     except Exception as exc:
 
@@ -1272,13 +1313,14 @@ def main():
     # XCHP daily decline alert, independently checked during the TSX session.
     try:
         if os.getenv("XCHP_ALERT_ENABLED", "true").strip().lower() == "true":
-            daily_decline(
+            result = daily_decline(
                 "XCHP.TO", read_percent("XCHP_DECLINE_PCT"),
                 state, now, session, get_price=get_price,
                 ticker_factory=yf.Ticker, calendar_factory=mcal.get_calendar,
                 send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE,
                 quote_cache=etf_quote_cache
             )
+            coverage["xchp_decline"] = weekly_health.successful(result)
         else:
             print("XCHP decline alerts disabled.")
     except Exception as exc:
@@ -1289,13 +1331,14 @@ def main():
     for name in ("QQC", "XCHP"):
         try:
             if os.getenv(f"{name}_INCREASE_ALERT_ENABLED", "false").strip().lower() == "true":
-                daily_increase(
+                result = daily_increase(
                     f"{name}.TO", read_percent(f"{name}_INCREASE_PCT"),
                     state, now, session, get_price=get_price,
                     ticker_factory=yf.Ticker, calendar_factory=mcal.get_calendar,
                     send=send_telegram, save=save_state, max_price_age=MAX_PRICE_AGE,
                     quote_cache=etf_quote_cache
                 )
+                coverage[f"{name.lower()}_increase"] = weekly_health.successful(result)
             else:
                 print(f"{name} increase alerts disabled.")
         except Exception as exc:
@@ -1306,6 +1349,7 @@ def main():
     vfv_ath_status = None
     try:
         vfv_ath_status = vfv_ath(state, now, session)
+        coverage["vfv_ath"] = weekly_health.successful(vfv_ath_status)
     except Exception as exc:
         print(f"VFV ATH monitor failed: {type(exc).__name__}")
         errors.append("vfv_ath")
@@ -1314,13 +1358,15 @@ def main():
     prior_vfv_report = state.get("vfv_report_last_sent")
     try:
 
-        report(
+        result = report(
             state,
             now,
             session,
             gold_status,
             mnt_nav_status
         )
+        if isinstance(result, dict):
+            coverage.update(result)
 
     except Exception as exc:
 
@@ -1339,6 +1385,20 @@ def main():
     except Exception as exc:
         print(f"Price history failed: {type(exc).__name__}")
         errors.append("price_history")
+
+    try:
+        open_session = session.iloc[0]["market_open"] <= now < session.iloc[0]["market_close"]
+        # A scheduled daily report may also succeed after an early close.
+        # Only include a post-close report when it was actually delivered;
+        # do not create false attempts for closed-market checks.
+        if open_session:
+            run_weekly_health(state, now, enabled, coverage)
+        else:
+            report_coverage = {k: v for k, v in coverage.items() if k in ("vfv_report", "qqc_health") and v}
+            run_weekly_health(state, now, enabled, coverage if report_coverage else None)
+    except Exception as exc:
+        print(f"Weekly health failed: {type(exc).__name__}")
+        errors.append("weekly_health")
 
     if errors:
 
