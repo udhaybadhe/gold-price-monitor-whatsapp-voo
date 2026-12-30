@@ -76,6 +76,10 @@ def mint_html(cad="$53.96", usd="$39.62", timestamp="2026-12-29 12:00 PM ET",
 class MonitorTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(monitor, "log_remaining_etf_prices"))
+        # Tests exercise known time boundaries regardless of temporary live configuration.
+        self.enterContext(patch.object(monitor, "MAX_PRICE_AGE", 60))
+        self.enterContext(patch.object(monitor, "MAX_TIME_DIFFERENCE", 30))
+        self.enterContext(patch.object(monitor, "NAV_MAX_AGE", 90))
         self.state = {}
         # Standalone ETF alerts have their own offline test suite.
         self.enterContext(patch.object(monitor, "daily_decline"))
@@ -742,6 +746,71 @@ class MonitorTests(unittest.TestCase):
                 message, peak = monitor.vfv_health({"vfv_last_announced_peak":105}, DAY, self.session)
                 self.assertNotIn("CONGRATULATIONS!", message)
                 self.assertIsNone(peak)
+
+    def test_qqc_uses_own_peak_and_health_meter(self):
+        history = pd.DataFrame(
+            {"High": [100.0, 99.0], "Close": [95.0, 87.65]},
+            index=pd.DatetimeIndex([DAY - timedelta(days=1), DAY])
+        )
+        with patch.object(monitor.yf, "Ticker", return_value=SimpleNamespace(history=lambda **kw: history)) as ticker, patch.object(
+            monitor, "report_price", return_value=(D("87.65"), "12:25 PM ET")
+        ) as price:
+            message = monitor.qqc_health(DAY, self.session)
+        ticker.assert_called_once_with("QQC.TO")
+        price.assert_called_once_with("QQC.TO", DAY, self.session)
+        self.assertIn("<b>12.35%</b>", message)
+        self.assertIn("🔴🔴🟢🟢", message)
+        self.assertIn("Status: <b>SIGNIFICANT DECLINE</b>", message)
+        self.assertIn("Data: 12:25 PM ET", message)
+
+    def test_qqc_at_new_high_has_zero_drawdown(self):
+        history = pd.DataFrame(
+            {"High": [100.0, 101.0], "Close": [95.0, 101.0]},
+            index=pd.DatetimeIndex([DAY - timedelta(days=1), DAY])
+        )
+        with patch.object(monitor.yf, "Ticker", return_value=SimpleNamespace(history=lambda **kw: history)), patch.object(
+            monitor, "report_price", return_value=(D("105"), "12:25 PM ET")
+        ):
+            message = monitor.qqc_health(DAY, self.session)
+        self.assertIn("<b>0.00%</b>", message)
+        self.assertIn("🟢🟢🟢🟢", message)
+
+    def test_combined_report_no_duplicate_or_early_qqc_checks(self):
+        with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)), patch.object(
+            monitor, "qqc_health", return_value="QQC OK"
+        ) as qqc:
+            monitor.report(self.state, DAY.replace(hour=11), self.session, "Operational", "Operational")
+            qqc.assert_not_called()
+            monitor.report(self.state, DAY, self.session, "Operational", "Operational")
+            monitor.report(self.state, DAY + timedelta(minutes=15), self.session, "Operational", "Operational")
+        qqc.assert_called_once_with(DAY, self.session)
+        self.send.assert_called_once()
+        self.assertIn("VFV OK\n\nQQC OK", self.send.call_args.args[0])
+        self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 12:00")
+        self.assertNotIn("qqc_decline_alert_last_sent", self.state)
+
+    def test_qqc_failure_does_not_block_vfv_or_duplicate_report(self):
+        with patch.object(monitor, "vfv_health", return_value=("VFV OK", None)), patch.object(
+            monitor, "etf_drawdown", side_effect=ValueError("Stale quote")
+        ):
+            monitor.report(self.state, DAY, self.session, "Operational", "Operational")
+            monitor.report(self.state, DAY + timedelta(minutes=15), self.session, "Operational", "Operational")
+        self.send.assert_called_once()
+        message = self.send.call_args.args[0]
+        self.assertIn("VFV OK", message)
+        self.assertIn("QQC data unavailable.", message)
+        self.assertEqual(self.state["vfv_report_last_sent"], "2026-12-29 12:00")
+
+    def test_vfv_failure_report_still_contains_qqc(self):
+        with patch.object(monitor, "vfv_health", side_effect=ValueError("unavailable")), patch.object(
+            monitor, "qqc_health", return_value="QQC OK"
+        ):
+            monitor.report(self.state, DAY, self.session, "Operational", "Operational")
+            monitor.report(self.state, DAY + timedelta(minutes=15), self.session, "Operational", "Operational")
+        self.send.assert_called_once()
+        self.assertIn("VFV data unavailable.", self.send.call_args.args[0])
+        self.assertIn("QQC OK", self.send.call_args.args[0])
+        self.assertNotIn("vfv_report_last_sent", self.state)
 
     def assert_vfv_report_has_no_gold_prices(self, message):
         self.assertNotIn("GOLD ETF PRICES", message)
