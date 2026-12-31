@@ -21,6 +21,14 @@
                 "vfv_ath": true,
                 "vfv_report": true,
                 "qqc_health": true
+            },
+            "2026-12-31": {
+                "gold": true,
+                "qqc_health": false,
+                "vfv_ath": true,
+                "vfv_report": false,
+                "qqc_decline": true,
+                "mnt_nav": true
             }
         }
     }
