@@ -1,7 +1,7 @@
 {
     "mnt_above": false,
     "gold_alert_last_sent": "",
-    "vfv_report_last_sent": "2026-12-30 12:00",
+    "vfv_report_last_sent": "2026-12-31 12:00",
     "vfv_last_announced_peak": 0,
     "vfv_fail_alert_sent": "2026-12-21 12:20",
     "mnt_premium_alert_last_sent": "",
@@ -24,9 +24,9 @@
             },
             "2026-12-31": {
                 "gold": true,
-                "qqc_health": false,
+                "qqc_health": true,
                 "vfv_ath": true,
-                "vfv_report": false,
+                "vfv_report": true,
                 "qqc_decline": true,
                 "mnt_nav": true
             }
