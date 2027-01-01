@@ -34,7 +34,7 @@ GOLD_SYMBOL_2 = "ZGLD.TO"
 VFV_SYMBOL = "VFV.TO"
 QQC_SYMBOL = "QQC.TO"
 
-REPORT_TIMES = ((12, 30),)
+REPORT_TIMES = ((12, 0),)
 
 MAX_PRICE_AGE = 60
 MAX_TIME_DIFFERENCE = 30
@@ -44,7 +44,7 @@ MNT_NAV_URL = "https://www.reserves.mint.ca/tsx_gold/investors/net-asset-value/"
 MNT_INTRADAY_API_URL = (
     "https://www.reserves.mint.ca/umbraco/surface/Investors/GetIntraday"
 )
-NAV_FAILURE_ALERT_TIME = (12, 30)
+NAV_FAILURE_ALERT_TIME = (12, 0)
 NAV_MAX_AGE = 60
 
 # The legacy HTML parser uses the observed month-first browser format.
